@@ -1,0 +1,63 @@
+{
+  "name": "product-spec-audit",
+  "version": "1.5.0",
+  "type": "module",
+  "description": "Product-spec skills for DSH: turn a one-line idea into a reviewable spec, then audit it before review. Six skills, eight zero-dependency checkers, Chinese and English, no network, no install scripts.",
+  "keywords": [
+    "dsh",
+    "dsh-bundle",
+    "dsh-plugin",
+    "skills",
+    "product-spec",
+    "spec-review",
+    "spec-audit",
+    "requirements-traceability"
+  ],
+  "license": "MIT",
+  "author": "Sean.X",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiao2005-cloud/product-spec-audit.git"
+  },
+  "homepage": "https://github.com/xiao2005-cloud/product-spec-audit#readme",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./lib/*": "./lib/*"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "lib",
+    "locale/*.json",
+    "docs",
+    "skills",
+    "scripts",
+    "icon.svg",
+    "icon-180.png",
+    "spec-config.example.json",
+    "facts.example.json",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "!**/_bak/**"
+  ],
+  "scripts": {
+    "check:docs": "node scripts/check-docs.mjs"
+  },
+  "engines": {
+    "dsh": ">=0.2.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "bugs": {
+    "url": "https://github.com/xiao2005-cloud/product-spec-audit/issues",
+    "email": "e_way@163.com"
+  }
+}

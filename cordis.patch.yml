@@ -1,0 +1,13 @@
+# The bundle supplies its own skill provider: index.js resolves ./skills from
+# its own module URL, so this patch carries no absolute path and the package
+# keeps working after being copied or moved anywhere.
+#
+# lang: which skill body the provider serves — zh (SKILL.md, default) or en
+# (SKILL.en.md). SPEC_LANG in the environment overrides it. Script output
+# follows --lang / SPEC_LANG / _spec-config.json's locale.lang instead, so a
+# single project can read English checkers while the catalog stays Chinese.
+- insert:
+    - id: product-spec-audit-skills
+      name: 'product-spec-audit'
+      config:
+        lang: zh

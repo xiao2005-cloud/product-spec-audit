@@ -1,0 +1,346 @@
+{
+  "_comment": "把这个文件复制成规格目录下的 _spec-config.json，再按你的项目改。所有字段可选：不写就用通用默认值（默认值见 lib/spec-config.mjs 的 DEFAULTS）。未知字段会报错，便于发现拼写错误。",
+  "$schema": "./spec-config.example.json",
+  "locale": {
+    "_comment": "输出语言：zh（默认）或 en。脚本里 --lang 与环境变量 SPEC_LANG 都比它优先，所以这里写的是「这个项目一贯用什么语言」。它只管脚本输出；技能正文由插件 bundle 配置的 lang 决定（SKILL.md / SKILL.en.md）。",
+    "lang": "zh"
+  },
+  "docs": {
+    "_comment": "脚本要找的文档名。相对规格目录；写成其它名字也没关系，脚本按这里找。",
+    "spec": "20_规格定义.md",
+    "explore": "10_探索纪要.md",
+    "review": "30_评审与前瞻.md",
+    "ledger": "00_决策台账.md",
+    "changelog": "90_变更史.md",
+    "glossary": "05_术语与缩语表.md",
+    "facts": "_facts.json"
+  },
+  "attribution": {
+    "_comment": "规格表「归属」列允许的取值。留空（默认）时只检查该列是否为空，不判取值合不合法。",
+    "values": [
+      "共用",
+      "—",
+      "硬件",
+      "固件",
+      "结构"
+    ]
+  },
+  "retirement": {
+    "_comment": "本项目已经被砍掉的方案。terms 是名字（用于找出还在引用死方案的段落）；pairs 是 [实体, 机制] 组合（写成 ['主控','锁步'] 表示「主控 + 锁步」这一对）；verbs 是判定「停用」的动词。",
+    "verbs": [
+      "不再",
+      "改作",
+      "删除",
+      "废弃",
+      "取消",
+      "撤销",
+      "停用"
+    ],
+    "pairs": [
+      [
+        "主控",
+        "锁步"
+      ],
+      [
+        "协处理核",
+        "锁步"
+      ]
+    ],
+    "terms": [
+      "双芯互验",
+      "硬件冗余采样"
+    ]
+  },
+  "safety": {
+    "_comment": "功能安全相关的词表。levels 是「算作声明了安全等级」的正则；carriers 是实现机制名。改成正则时注意转义反斜杠。",
+    "levels": "\\b(SIL\\s*[1-4]|ASIL\\s*[A-D]|PL\\s*[a-e])\\b",
+    "carriers": [
+      "锁步",
+      "双芯表决",
+      "外部看门狗",
+      "独立通道"
+    ]
+  },
+  "anchors": {
+    "_comment": "「这个数字有外部依据」的锚点词表。keywords 出现在来源列里才算有锚点；patterns 是正则，用来认版本号之类的形态；internal 是「其实只是内部轮次」的标记。",
+    "keywords": [
+      "datasheet",
+      "手册",
+      "标准",
+      "IEC",
+      "ISO",
+      "实测",
+      "客户",
+      "访谈",
+      "询价",
+      "拆解",
+      "标杆",
+      "报告"
+    ],
+    "patterns": [
+      "V-\\d{2}"
+    ],
+    "internal": [
+      "Round",
+      "轮次",
+      "本表",
+      "决策",
+      "同上"
+    ]
+  },
+  "citations": {
+    "_comment": "「这段在引用别的文档」的提示词，用于区分自述与转述；aliases 是本项目里两路并行方案的简称。",
+    "markers": [
+      "源文档",
+      "源文件",
+      "原文档",
+      "讨论稿",
+      "统一版"
+    ],
+    "aliases": []
+  },
+  "counts": {
+    "_comment": "计数句对账用。units 是量词（只有「数字 + 这些量词」才被当成一条计数断言）；suppress 是「作者已经在解释差额」的限定词，同一行出现就不报；ids 是编号前缀清单，留空表示按文档里出现的编号自动识别。",
+    "units": [
+      "条",
+      "项",
+      "个",
+      "处",
+      "张",
+      "份",
+      "行",
+      "列",
+      "页",
+      "台",
+      "路",
+      "版"
+    ],
+    "suppress": [
+      "实际",
+      "不含",
+      "除外",
+      "另计",
+      "另加",
+      "其中",
+      "约",
+      "估计",
+      "上限",
+      "不少于",
+      "至少",
+      "最多",
+      "未计入",
+      "已收",
+      "合并",
+      "拆分"
+    ],
+    "ids": [
+      "REQ",
+      "RISK",
+      "TEST"
+    ]
+  },
+  "glossary": {
+    "_comment": "术语表反向检查用。forbidColumns 是「不要写」这一类列名；allowHints 是「这句话在讨论禁用本身」的标记词；minLength 是参与检查的最短词长（两个字的通用词误报太多，默认 3）。",
+    "forbidColumns": [
+      "不要写",
+      "禁用",
+      "不写",
+      "别写"
+    ],
+    "allowHints": [
+      "不要写",
+      "禁用",
+      "不写",
+      "别写",
+      "避免",
+      "不要用",
+      "统一叫",
+      "规范用词",
+      "改写为"
+    ],
+    "minLength": 3
+  },
+  "facts": {
+    "_comment": "跨文档事实对账的两项项目知识。implDocs 是「实现契约档」的文件名前缀：这些文档里地址只许引用事实表与项目自己的地址构建脚本，不许写字面量（留空＝不查 FX-05）；addressSource 只用于报错文案，写地址构建脚本叫什么。",
+    "implDocs": [
+      "30"
+    ],
+    "addressSource": "地址表_构建脚本.py"
+  },
+  "extracts": {
+    "_comment": "引文可验（FX-06）用。dir 是原文抽件所在的目录（相对规格目录，或写绝对路径），留空＝不查；index 是抽件索引文件名，里面写 [{\"match\": \"61508-2\", \"file\": \"iec61508_2.txt\"}] —— match 是文档里怎么写这个来源，file 留空表示「认得这个来源但没有可用抽件」（扫描件、没买到原文），这些行会报「无法核验」而不是「未声明」；minFragment 是参与核验的最短片段长度（太短的片段（如 'the'）在任何抽件里都能找到，核了等于没核）；tolerance 是 OCR 抽件的容错上限（0 = 只认逐字与忽略空白标点），扫描件只能 OCR，OCR 会把 IEC 认成 1EC、把词间空格吃掉，容错让这类命中报「近似」并给出相似度，而不是直接判成「引文被改写」。",
+    "dir": "extracts",
+    "index": "_extract_index.json",
+    "minFragment": 20,
+    "tolerance": 0.05
+  },
+  "openQuestions": {
+    "_comment": "开放问题章节的判据（OP-02 系列）用。minItems 是条数下限，只在 authoritative 点名的文档里生效，0＝不设下限——「至少三条」这类阈值说不出误报来源，只会逼人把一条指针拆成三行填充内容。authoritative 是开放问题的真源文档名，只有它们需要自己写出条目，其它文档写一行「详见 X.md §三」即可（指针必须可解析：文件在、章节能落到标题上）。",
+    "minItems": 3,
+    "authoritative": [
+      "20_规格定义.md"
+    ]
+  },
+  "confidence": {
+    "_comment": "置信度图例的判据（audit 的 CF-00…04）。标记本身（✅/🔵/📐/🚫）跨语言通用，不用配；要配的是「图例写在哪」——中文文档写「置信度」「图例」，英文文档写 Confidence / Legend，默认两套都有、大小写不敏感。requiredMarks 是图例区里必须出现的档位（默认只要 ✅ 定稿与 📐 推演两档：只用两档的项目不该被逼着补齐四档）。legendWindow 是标题往下看多少行算图例区。图例只认表格行、列表项或「标记 = 含义」的写法——散文里一句「我们用 ✅ 和 📐 表示强弱」不算图例，那恰恰是「用了标记但从没定义过档位」的文档。 marks 是档位登记表（标记 → 含义）：默认四档，项目需要第五档（例 🟡＝已实现但证据未闭环）就在这里加一行，图例校验与计数都按它走。",
+    "marks": {
+      "✅": "已定／有外部证据可查",
+      "🔵": "方向已定、待外部输入",
+      "📐": "推演（非需求，待实测或待核）",
+      "🚫": "未取得（缺输入，当前不可承诺）"
+    },
+    "headingWords": [
+      "置信度",
+      "confidence",
+      "图例",
+      "legend"
+    ],
+    "requiredMarks": [
+      "✅",
+      "📐"
+    ],
+    "legendWindow": 8
+  },
+  "trace": {
+    "_comment": "追溯矩阵机检（trace-check）用。四份真源 + 一份矩阵：requirements 是需求真源（需求编号与状态只认它）、evidence 是证据包、tests 是测试库、hazards 是危害日志、matrix 是追溯矩阵；matrix 与 requirements 都非空才运行。cases 是产生用例清单的脚本（矩阵测试列里写脚本名的行要能在这里找到）。expectedRequirements 是预期需求条数，0 = 不校验。landingValues 是「落地形态」的取值（留空＝不查这项）；closureValues 是闭环六类取值（留空＝跳过「危害→安全需求→需求」三段闭环的检查）；gapIds 是缺口编号全集；section* / statsPrefix / closure*Header / settledMark 都是版面锚点，换了文档结构才需要改。",
+    "requirements": "10_需求真源.md",
+    "evidence": "11_证据包.md",
+    "tests": "12_用例库.md",
+    "hazards": "13_危害日志.md",
+    "matrix": "14_追溯矩阵.md",
+    "cases": "tools/run_cases.py",
+    "expectedRequirements": 0,
+    "toolAllow": [
+      "audit",
+      "tblchk",
+      "consistency-scan",
+      "fact-guard",
+      "trace-check",
+      "psirt-check"
+    ],
+    "landingValues": [
+      "固件",
+      "软件",
+      "系统侧",
+      "客户侧",
+      "文档",
+      "外部复测待定"
+    ],
+    "closureValues": [
+      "承载",
+      "目标",
+      "系统",
+      "证据",
+      "边界",
+      "细化"
+    ],
+    "gapIds": [
+      "TM-01",
+      "TM-02",
+      "TM-03",
+      "TM-04",
+      "TM-05",
+      "TM-06"
+    ]
+  },
+  "audit": {
+    "_comment": "文档类型与首跑噪声的控制（audit 用）。profiles：结构类规则（SC-0x 必备章节、PN-0x 引脚预算、OP-01）是按「规格表」写的，证据包/流程手册/台账的结构是另一套，对着它们报只会训练人忽略告警——match 是文件名前缀，按数组顺序取首个命中，skip 里只写规则号（写错的号由 CFG-04 抓出来），留空＝全规则照跑。specDocs：显式声明哪些文档算「规格定义式」（RP-01 只对它们要求评审预演），留空＝按内容推断。sectionProfile：SC-0x 要不要逐条要求——auto 是「二级标题不超过 draftMaxSections 个就当章节草稿，只报一行 SC-00」，full 是一律按完整规格，chapter 是一律当草稿。frontmatter：缺 YAML frontmatter 的等级（它是团队约定，不是规格缺陷，所以默认 warn）。headers：表头词，换英文文档就改这里。failOn：退出码口径，error＝有 error 才返回 1，warn＝有 warn 就返回 1，never＝一律返回 0（观察期用）。",
+    "profiles": [
+      {
+        "name": "source-note",
+        "match": [
+          "50_"
+        ],
+        "skip": [
+          "SC-01",
+          "OP-01",
+          "CF-01"
+        ]
+      },
+      {
+        "name": "non-spec",
+        "match": [
+          "00_",
+          "90_"
+        ],
+        "skip": [
+          "SC-01",
+          "SC-07",
+          "PN-01",
+          "OP-01"
+        ]
+      }
+    ],
+    "specDocs": [
+      "20_规格定义.md"
+    ],
+    "sectionProfile": "auto",
+    "draftMaxSections": 4,
+    "frontmatter": "warn",
+    "headers": {
+      "_comment": "列识别靠这些词。归属列（AT-*）、修订表的轮次列、开放问题章节（OP-*）、决策台账必需列（CH-01）都按这里认；英文文档就把词换成 Owner / Round / Open questions / Decision / Basis / Status。这四项是逐项覆盖：只写 attribution 不会把其余三项一起抹掉。spec-init 检测到文档实际用了别的词时会提议补进来（只填空，不覆盖已写的值）。",
+      "attribution": [
+        "归属"
+      ],
+      "round": [
+        "轮次"
+      ],
+      "openSection": [
+        "开放问题",
+        "待决",
+        "未决",
+        "待验证",
+        "验证清单"
+      ],
+      "ledger": [
+        "决策",
+        "依据",
+        "状态"
+      ]
+    },
+    "sectionWords": {
+      "_comment": "SC-01…SC-08 必备章节的额外词：{ \"SC-04\": [\"actuator drive\"] }。内置词表覆盖常见中英文（场景/needs/scope、存储/memory、汇总/summary…），这里的词按子串、大小写不敏感地并进该章的标题正则。团队自己的章节名（Actuator drive、功耗预算）写在这里；spec-init 认出一个像某章、但内置词认不出的标题时会提议补哪一组。"
+    },
+    "failOn": "error"
+  },
+  "psirt": {
+    "_comment": "漏洞响应留痕检查（psirt-check）用。dir 是记录库目录（留空＝不查）；index 是那份把记录库指出去的台账；requiredPrefixes 是每个案件目录里必须有的文件编号前缀；baselinePattern 是基线文件名形态；三档时限单位是小时；outboundMarkers 出现即视为「这份已经对外」，必须同时有时间、收件范围、审批人；placeholders 出现在对外件里就是「不得发出」；notifySections 是 72 h 通知必须覆盖的要素（留空＝不查）；bannedWords 是不得出现在对外件里的内部用语。",
+    "dir": "80_漏洞响应记录",
+    "index": "80_漏洞响应台账.md",
+    "requiredPrefixes": [
+      "01_",
+      "02_",
+      "03_",
+      "04_",
+      "05_",
+      "06_",
+      "07_",
+      "08_",
+      "09_",
+      "10_"
+    ],
+    "acknowledgeHours": 24,
+    "notifyHours": 72,
+    "reportHours": 336,
+    "outboundMarkers": [
+      "已发送"
+    ],
+    "placeholders": [
+      "⟦",
+      "TODO",
+      "TBD"
+    ],
+    "notifySections": [
+      "漏洞的一般信息",
+      "初步评估",
+      "受影响产品",
+      "已采取或拟采取的措施",
+      "敏感信息",
+      "后续更新时点"
+    ],
+    "bannedWords": [
+      "内部讨论稿",
+      "仅供内部"
+    ]
+  }
+}

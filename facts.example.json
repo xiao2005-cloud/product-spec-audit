@@ -1,0 +1,44 @@
+{
+  "_comment": "事实表示例。复制成 <规格目录>/_facts.json 再改（文件名本身可在 _spec-config.json 的 docs.facts 改）。里面的值全是虚构的，只用来演示字段形状。fact-guard 的精度完全取决于这里登记了什么：没登记的事实它不查，登记错的它会照着错的一直报。",
+  "note": "一句话写清「这些值是单源事实，别处只许引用」。",
+  "entities": {
+    "示例实体 A": {
+      "aliases": ["A", "实体A"],
+      "sizes": ["8KB", "16KB"],
+      "bases": ["0x40000000"],
+      "forbidValues": ["32KB"],
+      "forbidBases": ["0x50000000"],
+      "forbidActions": ["导出密钥"],
+      "source": "20_规格定义.md §二 示例实体 A 行"
+    },
+    "示例实体 B": {
+      "aliases": ["B"],
+      "scales": ["64KB", "128KB"],
+      "forbidScales": ["1MB"],
+      "source": "20_规格定义.md §二 示例实体 B 行"
+    }
+  },
+  "addressMap": {
+    "0x40000000": ["示例实体 A"]
+  },
+  "capacities": {
+    "8KB": ["示例实体 A"]
+  },
+  "numbering": {
+    "_comment": "编号族的归属（FX-07 用）。编号一旦分族，同一个短号会在两处各被定义一遍：'X-01' 在这份文档是第 1 条，在那份文档也是第 1 条，读者看到 X-03 不知道指哪个。families 把「谁有资格定义这个号」写下来：只有 owners 里的文件可以出现定义行，别处只能写指针行。",
+    "pointerWords": ["指针", "详见", "参见", "见", "→"],
+    "families": [
+      {
+        "id": "X",
+        "re": "X-\\d{2}",
+        "owners": ["20_规格定义.md", "103_需求追溯矩阵.md"]
+      },
+      {
+        "id": "R",
+        "re": "R\\d{1,4}",
+        "owners": ["90_变更史.md"],
+        "exclude": ["R0", "R1"]
+      }
+    ]
+  }
+}
