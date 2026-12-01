@@ -14,6 +14,29 @@
 
 配好之后，npm 侧不再需要 `NPM_TOKEN`，也**不建议**保存任何免 2FA 的 granular token。
 
+### 坑一：新连接的 Allowed actions 默认只允许「staged publish」
+
+2026-09-03 之后建立的 Trusted Publisher 连接，**默认只勾了 `npm stage publish`**，直接 `npm publish`
+需要另外勾上。症状非常像「配置没配对」但其实配对了：
+
+- Actions 里 `POST /-/npm/v1/oidc/token/exchange/package/<pkg>` 返回 **201**（OIDC 认证成功），
+- 紧接着 `PUT https://registry.npmjs.org/<pkg>` 返回 **403 `OIDC permission denied for this action`**，
+- npm 页面的版本列表里还会出现一个 `0.0.0-stage` 占位版。
+
+修法：npm 包页 → **Settings** → **Trusted publishing** → 编辑该连接 → 在 **Allowed actions** 里
+**勾上 `npm publish`**（要发 dist-tag 就顺带勾 `npm dist-tag`）→ 保存后重跑 workflow。
+参照：[npm-staged publishing 文档](https://docs.npmjs.com/cli/v11/commands/npm-stage)。
+
+### 坑二：怎么确认「到底匹配没匹配」
+
+仓库里有 `.github/workflows/oidc-claims.yml`（手动触发，不发布任何东西）：它把 GitHub 签发的
+OIDC 令牌声明打印出来（`repository` / `workflow_ref` / `environment` / `sub`）。
+拿这四个值和 npm 侧连接逐字对照，比猜快得多：
+
+- `repository` → Repository
+- `workflow_ref` 里 `.github/workflows/` 之后的文件名 → Workflow filename（**只写文件名**）
+- `environment` 为 `(absent)` → Environment 必须留空
+
 ## 发一版
 
 ```bash
