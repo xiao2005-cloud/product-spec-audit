@@ -372,6 +372,18 @@ node skills/product-spec-define/scripts/spec-init.mjs product-spec --mode check
 
 未验证：技能在新会话里的自动触发准确率 —— 这取决于描述与你的表述是否匹配。装好后建议先用一句自然语言试一次，不触发就补该技能的 `whenToUse`。
 
+## 发布（维护者）
+
+发布走 **npm Trusted Publishing（OIDC）**：打 tag → GitHub Actions 发布，不需要任何长期 token，产物带 provenance 签名。
+
+```bash
+npm version patch --no-git-tag-version   # 改版本号并写 CHANGELOG
+git add -A && git commit -m "chore(release): 1.5.1"
+git tag v1.5.1 && git push origin main --follow-tags
+```
+
+完整步骤、手工兜底（交互式 2FA）与发布后自检见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+
 ## 贡献与反馈
 
 问题、误报、想要的新规则，请开 issue 并附上最小的复现文档（一段能触发该规则的 Markdown 片段即可）。误报比漏报更值得优先处理：一条会误报的规则会让人关掉整套检查。

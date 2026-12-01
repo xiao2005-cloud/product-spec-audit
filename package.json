@@ -60,5 +60,8 @@
   "bugs": {
     "url": "https://github.com/xiao2005-cloud/product-spec-audit/issues",
     "email": "e_way@163.com"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

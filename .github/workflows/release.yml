@@ -1,0 +1,46 @@
+name: release
+
+# 打 tag（v1.5.1 / v1.6.0 …）即发布到 npm。
+# 走 npm Trusted Publishing（OIDC）：不使用任何长期 token，
+# 发布产物自带 provenance 签名，可在 npm 页面看到「Built and signed on GitHub Actions」。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 确认 npm 支持 trusted publishing
+        run: |
+          node -v
+          npm -v
+          npm --version | awk -F. '{ if ($1 < 11 || ($1 == 11 && $2 < 5)) exit 1 }'
+
+      - name: 校验 tag 与 package.json 版本一致
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          echo "tag=${tag} package.json=${pkg}"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::tag ${tag} 与 package.json 的 ${pkg} 不一致；请先把版本号改好再打 tag"
+            exit 1
+          fi
+
+      - name: 文档自检（与 prepublishOnly 同一套）
+        run: node scripts/check-docs.mjs
+
+      - name: 发布（OIDC，无 token）
+        run: npm publish --provenance --access public
