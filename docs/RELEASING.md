@@ -52,6 +52,15 @@ git push origin main --follow-tags
 
 跑完在 https://www.npmjs.com/package/product-spec-audit 应该看到新版本与 provenance 标记。
 
+两个实测细节：
+
+- **`npm publish` 返回 `202` 是成功，不是失败**：日志里会出现 `Your package is being processed and may take a few minutes to become available`，
+  紧接着 `PUT ... 202`。之后 `npm view <pkg>@<ver>` 可能还要等几十秒到几分钟才查得到（实测约 1 分钟）。
+  这期间 `npm view` 报 `E404 No match found for version`，**不要**因此重跑发布。
+- **推 tag 会触发发布**，所以不要为了「重试」而重复推同一个 tag：同版本二次发布会以 `E403 cannot publish over` 失败，
+  白白多一条红叉。要重试已发布失败的版本，用 Actions 页的 **Run workflow**（`workflow_dispatch`，非 tag 触发时按
+  `package.json` 版本发布，会跳过 tag 校验）。
+
 ## 手工兜底（Actions 不可用时）
 
 ```bash
