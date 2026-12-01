@@ -1,0 +1,32 @@
+name: oidc-claims
+
+# 诊断用：把 GitHub 签发的 OIDC 令牌声明打印出来。
+# 目的：npm Trusted Publishing 校验失败（403 OIDC permission denied）时，
+# 用这里的 sub / workflow_ref / environment 与 npm 侧配置逐字对照。
+# 不发布任何东西，也不需要任何 token；只在手动触发时运行。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  claims:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取 OIDC 令牌并打印声明
+        run: |
+          set -euo pipefail
+          URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org"
+          BODY=$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$URL")
+          TOKEN=$(printf '%s' "$BODY" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.value)})')
+          printf '%s' "$TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const c=JSON.parse(s);const keys=["iss","aud","sub","repository","repository_owner","repository_id","workflow","workflow_ref","job_workflow_ref","ref","environment","event_name","runner_environment","sha"];for(const k of keys)console.log(k.padEnd(20)+" = "+(c[k]===undefined?"(absent)":c[k]))})'
+      - name: 对照提示
+        run: |
+          echo "把上面的 sub / workflow_ref / environment 与 npm 侧 Trusted publishing 的四个字段对照："
+          echo "  Organization or user  = repository_owner"
+          echo "  Repository            = repository 去掉 owner/ 前缀"
+          echo "  Workflow filename     = workflow_ref 里 .github/workflows/ 之后的文件名"
+          echo "  Environment           = environment（absent 时 npm 侧必须留空）"
