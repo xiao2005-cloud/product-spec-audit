@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号用 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.5.1] - 2026-12-01
+
+发布通道换成 Trusted Publishing（OIDC），并把「怎么发一版」写下来。这一版**不改任何判据**。
+
+### 新增
+
+- **GitHub Actions 发布工作流**（`.github/workflows/release.yml`）：推 `v*` tag 即发版，`permissions: id-token: write` + `npm publish --provenance`，不使用任何长期 token；发布前会校验「tag 与 `package.json` 版本一致」并跑一遍 `scripts/check-docs.mjs`。
+- **`docs/RELEASING.md`**：一次性配置（npm 侧 Trusted Publisher 指向哪个仓/哪个 workflow 文件）、发版三步、Actions 不可用时的**手工兜底**（交互式 2FA），以及发布后自检（含「本地缓存会骗人，装验证要加 `--prefer-online`」这条实测教训）。
+- **README 增「发布（维护者）」小节**，三步命令 + 指向上面的文档。
+
+### 变更
+
+- `package.json` 增 `publishConfig.access: "public"`，避免以后误发成私有包。
+
+### 说明
+
+- 新包名的**第一次**发布会先出现一个公开占位版本 `0.0.0-stage`（npm staged publishing 机制，用来占名），真实版本生效后 `latest` 指向真实版本，占位版不必处理。
+- 本版之前（1.5.0）的 tarball 不含上述两个文档与工作流；要拿到它们请装 1.5.1。
+
 ## [1.5.0] - 2026-11-25
 
 中英双语。默认仍是中文，切英文不改任何判据——同一份规则、同一套行号与规则号，只是把话换成另一种说。

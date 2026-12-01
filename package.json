@@ -1,6 +1,6 @@
 {
   "name": "product-spec-audit",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "type": "module",
   "description": "Product-spec skills for DSH: turn a one-line idea into a reviewable spec, then audit it before review. Six skills, eight zero-dependency checkers, Chinese and English, no network, no install scripts.",
   "keywords": [
