@@ -31,16 +31,23 @@ jobs:
 
       - name: 校验 tag 与 package.json 版本一致
         run: |
-          tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
-          echo "tag=${tag} package.json=${pkg}"
-          if [ "$tag" != "$pkg" ]; then
-            echo "::error::tag ${tag} 与 package.json 的 ${pkg} 不一致；请先把版本号改好再打 tag"
-            exit 1
-          fi
+          case "$GITHUB_REF" in
+            refs/tags/*)
+              tag="${GITHUB_REF_NAME#v}"
+              echo "tag=${tag} package.json=${pkg}"
+              if [ "$tag" != "$pkg" ]; then
+                echo "::error::tag ${tag} 与 package.json 的 ${pkg} 不一致；请先把版本号改好再打 tag"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "非 tag 触发（${GITHUB_REF}），跳过 tag 校验；将按 package.json 的 ${pkg} 发布"
+              ;;
+          esac
 
       - name: 文档自检（与 prepublishOnly 同一套）
         run: node scripts/check-docs.mjs
 
       - name: 发布（OIDC，无 token）
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --loglevel verbose
