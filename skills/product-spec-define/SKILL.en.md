@@ -11,7 +11,7 @@ Output: spec definition (default `20_规格定义.md`, see `docs.spec`), structu
 
 Precondition check: if 满配点重叠 (full-config overlap) in the exploration notes has not passed → stop. That is two products, not one platform. Writing a spec table cannot repair a boundary error.
 
-Step 0 (run once whenever you start work): `node <this bundle>/skills/product-spec-define/scripts/spec-init.mjs <spec dir>`. It reports key by key whether the five sources of truth in `_spec-config.json` **still line up**: the six document names, the extracts directory and its index, the PSIRT record store, the traceability matrix (保持 keep / 新增 new / 漂移 drift / 不同 different / 待确认 to be confirmed). On 漂移 (drift) fix it with `--mode sync` (it only rewrites keys that point at files which do not exist). On 不同 (different) do not let it change anything: when both files are real, only you know which one is the source of truth. On 待确认 (to be confirmed) fill it in by hand. It also reads **`docs.spec` only** and checks whether your headers and section names go beyond the default vocabulary: an English `Owner` column or a self-invented group heading (`Actuator drive`) comes back as a 新增 (new) proposal, and only `--mode write` puts it into `audit.headers.*` / `audit.sectionWords.SC-0x`. (Which is the point of this step: skip it and `audit` treats an English header as "no attribution column", then judges the whole document as missing one thing after another.) Skip this step and every later script may run against an empty config and then quietly report "all passed".
+Step 0 (run once whenever you start work): `node <this bundle>/skills/product-spec-define/scripts/spec-init.mjs <spec dir>`. It reports key by key whether the five sources of truth in `_spec-config.json` **still line up**: the six document names, the extracts directory and its index, the PSIRT record store, the traceability matrix (保持 keep / 新增 new / 漂移 drift / 不同 different / 待确认 to be confirmed). On 漂移 (drift) fix it with `--mode sync` (it only rewrites keys that point at files which do not exist). On 不同 (different) do not let it change anything: when both files are real, only you know which one is the source of truth. On 待确认 (to be confirmed) fill it in by hand. It also reads **`docs.spec` only** and checks whether your headers and section names go beyond the default vocabulary: an English `Owner` column or a self-invented group heading (`Actuator drive`) comes back as a 新增 (new) proposal, and only `--mode write` puts it into `audit.headers.*` / `audit.sectionWords.SC-0x`. It also proposes **source-of-truth table candidates** (§S6.6): a table with both an attribute-like column and a value-like column, at least two entities and a majority of numeric value cells is reported by section and column names, and `--mode write` puts it into `truthTables` with **`attrs` left empty** - only you can say whether an attribute is `pow2` / `sum` / `ceil` / `eq`, and a wrong guess freezes a bug in place. In a brand-new project where `docs.spec` is not set yet it falls back to every `.md` in the directory, otherwise the mechanism would only ever work for an existing project. (Which is the point of this step: skip it and `audit` treats an English header as "no attribution column", then judges the whole document as missing one thing after another.) Skip this step and every later script may run against an empty config and then quietly report "all passed".
 
 ## Writing rules (more important than the content template)
 
@@ -108,6 +108,37 @@ Before starting a round on the spec document, read the decision ledger in the sa
 
 The revision log itself is merged **by topic** (e.g. "architecture rework R2–R3"), not stacked round by round; details and the "why" go into the ledger.
 
+## S6.6 Write one fact once: the source-of-truth table
+
+A number that appears twice has two futures. For any (entity, attribute) pair that two or more places will cite — capacity, block count, pins, core clock, image size, safety metric — create a **source-of-truth table** and let everything else reference it:
+
+1. **One row per attribute**: `entity / attribute / value / basis`, e.g. `ITCM / configured capacity / 128 KB / must be a power of two`, `ITCM / resources / 29 blocks / Σ⌈group ÷ 4608 B⌉`.
+2. **Never repeat the number elsewhere** — write "see the source-of-truth table". Every repetition is one more place to drift, and nobody knows how many copies exist when the value changes.
+3. **Give each attribute a recomputation rule**. The four common kinds:
+   - **Discrete**: "must be a power of two" / "must be a multiple of 4 KB" — the hardware parameter table only accepts these steps; 192 KB is not a typo but a non-existent setting.
+   - **Sum**: "parts add up to the total" — a changed split with an unchanged total shows up here.
+   - **Rounding**: "resources = Σ⌈part ÷ unit capacity⌉" — **round per part, then sum**; rounding the total afterwards loses blocks.
+   - **Bound**: "usage ≤ capacity". **This one is dangerous**: if the intent is "use it all", the rule must say "=". Written as "≤", the checker endorses the error (see the real incident below).
+4. **Keep three meanings apart**: **capability / implementation / choice** (configured capacity = hardware capability, physical partition = implementation granularity, link usage = software choice). They may differ, but each must be registered and recomputed on its own; when someone says "unify", state which layer is unified and how the other two follow.
+5. **Mechanical check**: `scripts/truth-table-check.mjs` reads the `truthTables` declaration in `_spec-config.json`, recomputes each rule, and reports `TT-02` when the same attribute value also appears outside the table.
+
+**Who proposes the table**: step 0 (`scripts/spec-init.mjs`) already scans for it (attribute column + value column + >= 2 entities + mostly numeric values), proposes the section and the three column names into `truthTables`, and leaves **`attrs` empty** - the rules must be a human decision, because "which rule applies" is a judgement call and guessing a loose one turns that judgement into an endorsement by the checker.
+
+Real incident: a platform wrote DTCM configured 256 KB, the linker script 192 KB, and the stack top based on 192; the checker's rule was "link usage ≤ capacity", so all three inconsistencies **passed** with "0 errors". Lesson: **a rule loosened to match the current text does not protect the document — it freezes the error.** When writing a rule, ask "would this catch the spelling I believe is right?"; if not, the rule was copied from the status quo.
+
+## S6.7 Capability claims about external IP: check the reference, then conclude
+
+Sentences of the form "external IP / device / standard X **does not support** …, **needs** an external bridge, **must** be adapted" are the easiest to write from memory and the least likely to be rechecked. Before writing one:
+
+1. **Look up the object in the references you already have** (TRM, manual, datasheet, local reference directory). If you cannot find it, write "to be verified" and register an open question — do not write a conclusion.
+2. **Put the section number or path on the same line** (basis column or an inline bracket). A local path must exist.
+3. **When a claim involves two objects, check both.** "Master A needs a bridge into interconnect B" requires checking B's slave-port types, A's master-port type and the data widths; if any one matches directly, no bridge is needed.
+4. **Reconcile against what earlier documents already say about the same object** (the earlier and later descriptions of one IP must explain each other).
+
+Mechanical check: `fact-guard` **FX-11** reads `claims` from `_facts.json` (`subjects` + `assertions` + optional `cite` / `skipDocs`); a line with both a subject and an assertion but no source → ⚠️; a cited path that does not exist → ❌. **It judges whether a source exists, not whether it was read correctly**; step 1 is what actually prevents the error — the tool only makes a miss easier to spot.
+
+Counter-example (really happened): "AHB master into NIC-400 needs an external XHB-500 bridge" stood as the topology for several rounds with format, number and source-of-truth checks all green; the NIC-400 TRM §1.2 says AHB-Lite slave ports are native, and that TRM sat in the local reference directory.
+
 ## Before delivery
 
 Run both scripts (both zero-dependency, both must reach `❌ 0  ⚠️ 0`):
@@ -137,6 +168,7 @@ The origin of these seven gates and the real defect behind each one are in `docs
 
 ## Resources
 
+- `scripts/truth-table-check.mjs` — source-of-truth table recomputation (zero-dependency): reads the `truthTables` declarations in `_spec-config.json` (`doc` / `section` / column names / `attrs`), locates the table region and recomputes every attribute: `pow2` (a power of two inside a given range), `sum` (parts add up to the total it states, and match another attribute), `ceil` (each part = ⌈bytes ÷ unitBytes⌉, total = Σ), `eq` (equal to another attribute; with `allowMargin` a smaller value is allowed but the margin amount and reason must be on the same line). It also reports `TT-02` "the same entity+attribute is listed again in another table" (worked examples in prose do not count). **`≤` is deliberately absent** — a rule written as loosely as the current state freezes the bug in place (counter-example in §S6.6). `TT-01` recomputation fails / `TT-02` restated / `TT-03` table structure or missing attribute / `TT-04` config error; `--json`, `--verbose`, `--lang`, `--fail-on error|warn`. With no declarations it prints "skipped" and exits 0.
 - `assets/spec-template.md` — the full skeleton: frontmatter, legend, ten-section structure (including the review rehearsal), four-column headers, roll-up and open-question styles. Read it with a file-reading tool by path, then copy and adapt.
 - `assets/ledger-template.md` — decision ledger skeleton: three tables (decisions / unadopted warnings / rejected ideas).
 - `scripts/consistency-scan.mjs` — cross-section consistency scan (zero-dependency): **takes a directory (expanded recursively) or a file list**; cross-file rules need the whole directory. Table column counts, subsection numbering continuity, duplicate section numbers, roll-up totals, numbering ranges and caps, dangling cross-references, companion-file existence (looked up both in the same directory and in the spec root), whether to-be-verified items still track deleted configuration, ledger status and D-reference integrity, reconciliation of count sentences against the real numbered items (taken from the whole spec directory), bare use of a word from the terminology table's `不要写` (do-not-write) column. Run it after changing any number; it catches "you changed the number at A, the copy at B is still on the previous round".

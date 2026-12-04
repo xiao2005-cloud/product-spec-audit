@@ -167,6 +167,24 @@
     ],
     "addressSource": "地址表_构建脚本.py"
   },
+  "truthTables": {
+    "_comment": "正本表：一个数被两处以上引用时，只在一张表里写一次。规则按「应该是什么」写，不按「现在是什么」写——写成「链接用量 ≤ 配置容量」就等于允许两个值并存。truth-table-check.mjs 复算。",
+    "tables": [
+      {
+        "doc": "113_FPGA最小系统规格.md",
+        "section": "TCM 容量正本表",
+        "entityCol": "TCM",
+        "attrCol": "字段",
+        "valueCol": "值",
+        "attrs": {
+          "配置容量": { "rule": "pow2" },
+          "物理划分": { "rule": "sum", "total": "配置容量" },
+          "链接用量": { "rule": "eq", "to": "配置容量", "allowMargin": true },
+          "资源": { "rule": "ceil", "from": "物理划分", "unitBytes": 4608 }
+        }
+      }
+    ]
+  },
   "extracts": {
     "_comment": "引文可验（FX-06）用。dir 是原文抽件所在的目录（相对规格目录，或写绝对路径），留空＝不查；index 是抽件索引文件名，里面写 [{\"match\": \"61508-2\", \"file\": \"iec61508_2.txt\"}] —— match 是文档里怎么写这个来源，file 留空表示「认得这个来源但没有可用抽件」（扫描件、没买到原文），这些行会报「无法核验」而不是「未声明」；minFragment 是参与核验的最短片段长度（太短的片段（如 'the'）在任何抽件里都能找到，核了等于没核）；tolerance 是 OCR 抽件的容错上限（0 = 只认逐字与忽略空白标点），扫描件只能 OCR，OCR 会把 IEC 认成 1EC、把词间空格吃掉，容错让这类命中报「近似」并给出相似度，而不是直接判成「引文被改写」。",
     "dir": "extracts",

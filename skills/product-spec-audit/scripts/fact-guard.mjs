@@ -23,11 +23,17 @@
 // 三条规则的边界（故意保守，宁可漏报也不制造噪声）：
 //   FX-01 尺寸：只认「实体名紧邻（同格内 ≤12 字符）的尺寸」，且必须落在 sizes 允许集里
 //   FX-02 基址：同上，≤20 字符；成对出现的区间端点（0xA–0xB）不算基址，跳过
+//   实体的 byDoc：同一个实体在不同代文档里口径不同（V3 的 SRAM 256 KB vs V2 1 MB）。
+//               base 是旧一代、byDoc 列出新一代，跨代共存而不是互相覆盖（R225）
+//   实体的 subSizes：宏粒度与子区（`SRAM 32 KB 宏`、`RRAM 的审计区 32 KB`）不是容量主张，
+//                 参与容量归属判定就会把「子块」当成「总量」，故先排除（R225）
 //   FX-03 动作：禁配动作只在「同格内距该动作最近的实体」上判定，不做全文共现
 //   FX-05 引用：契约档（文件名前缀见配置 facts.implDocs）里地址只许引用单源，不许写字面量
 //   FX-07 编号族：每个编号族的定义行只许出现在登记册（_facts.json 的 numbering.families）声明的
 //        owner 文件里，别处只许写指针行（含「指针 / 详见 / 见 / →」）。判据：同一个编号只能有一个定义行。
 //   FX-06 引文：台账里「原文关键句（逐字截取）」必须能在声明的抽件里逐字命中（配置 extracts.*）
+//   FX-08 模块名：模块清单（行首 V3-nn 或 M-nn）的「模块」列只写名字——A1…F1 是 V2 模拟分组的内部
+//              序号，挪进 V3 后会与附录 A.3 的封装路线 A1/A2、A.4 的 B1/B2/B3 撞名（编号列已给号）
 //        来源靠「所在小节标题 + 同行的出处/来源列」认，索引里 file 留空＝该来源没有可用抽件（如扫描件）
 // 结论：写进 _facts.json 的实体是「零噪声断言」；没写进去的靠 --suggest 逐步纳管。
 
@@ -108,6 +114,52 @@ const USAGE = [
     '        "exclude": ["R0", "R1"] }   // exclude: rows whose first cell is one of these are not definition rows (same shape, different meaning, e.g. a core name)',
   ),
   '    ]',
+  '  },',
+  t(
+    '  "claims": {                     // 外部对象能力断言必须带出处（FX-11 用；省略＝不查这条）',
+    '  "claims": {                     // external-object capability claims must cite a source (used by FX-11; omit = rule not checked)',
+  ),
+  '    "subjects": ["NIC-400", "XHB-500"],',
+  t(
+    '    "assertions": ["不支持", "需要.{0,8}桥", "必须外挂"],   // 正则：能力 / 接口 / 适配类断言词',
+    '    "assertions": ["unsupported", "needs.{0,8}bridge"],     // regexes: capability / interface / adaptation assertion words',
+  ),
+  t(
+    '    "cite": "源文档|§\\\\s*\\\\d|\\\\.pdf",      // 可省略，默认含章节号、文档名、手册名、本机路径',
+    '    "cite": "source|§\\\\s*\\\\d|\\\\.pdf",      // optional; the default accepts a section number, doc name, manual name or local path',
+  ),
+  '    "skipDocs": ["90_变更史.md"] },',
+  '  "_comment_claims": "subjects 与 assertions 同行出现、但同行无出处 ⚠️；出处写成本机路径而路径不存在 ❌",',
+  t(
+    '  "objects": {                    // 对象.属性正本（FX-10 用；省略＝不查这条）',
+    '  "objects": {                    // per-object attribute source of truth (used by FX-10; omit = rule not checked)',
+  ),
+  t('    "DTCM": {', '    "dtcm": {'),
+  t(
+    '      "aliases": ["DTCM"],',
+    '      "aliases": ["DTCM"],',
+  ),
+  t(
+    '      "doc": "113_FPGA最小系统规格.md",   // 正本所在文档（必填）',
+    '      "doc": "113_FPGA_min_system.md",    // doc holding the source of truth (required)',
+  ),
+  t(
+    '      "section": "TCM 容量正本表",        // 正本表标题（可省；省了就在全文找）',
+    '      "section": "TCM capacity table",    // table heading (optional; omitted = search the whole doc)',
+  ),
+  t(
+    '      "forbid": ["192KB"],                // 该对象在正文里不得再出现的值（可省）',
+    '      "forbid": ["192KB"],                // values the object must not repeat in prose (optional)',
+  ),
+  t(
+    '      "attrs": { "link": { "label": "链接用量", "value": "256KB", "rule": "eq:capacity" } }',
+    '      "attrs": { "link": { "label": "link usage", "value": "256KB", "rule": "eq:capacity" } }',
+  ),
+  t(
+    '      // rule：pow2（2 的幂且在 4 KB–16 MB）｜eq:<另一属性>（两者必须相等）；省略＝只查「正本里写了这个值」',
+    '      // rule: pow2 (power of two in 4 KB–16 MB) | eq:<other attr> (the two must be equal); omit = only check that the table states this value',
+  ),
+  '    }',
   '  }',
   '}',
 ].join('\n')
@@ -159,6 +211,35 @@ setConfigLang(t.lang)
 const cfg = compile(spec.config)
 HISTORY_DOC = cfg.historyDocRe
 
+// 上一代口径的文档（配置 facts.historyDocs 点名）：里面的数字是「旧的」而不是「错的」，
+// 命中降级为提醒而不是错误。V3 落地后 V2 正是这种文档（R225）。
+{
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  for (const name of spec.config.facts?.historyDocs ?? []) {
+    HISTORY_DOC.push(new RegExp(`^${esc(String(name))}$`))
+  }
+}
+
+// 「_vN.md 是归档副本」这条跳过规则会把「按版本命名的现行文档」一起跳过——本仓的 20_规格定义_v3.md
+// 正是 V3 的现行规格，不是副本，于是它整份没进扫描（R225 才发现：附录 B 一直没被事实对账覆盖）。
+// 凡在配置 docs.* 里点名的文档一律纳入扫描：声明为权威的，不许被文件名规则悄悄跳过。
+{
+  const declaredDocs = new Set(Object.values(cfg.docs).map((v) => basename(String(v))))
+  const addDeclared = (p) => {
+    const st = statSync(p, { throwIfNoEntry: false })
+    if (!st) return
+    if (st.isDirectory()) {
+      for (const name of readdirSync(p)) {
+        if (isSkippedDir(name)) continue
+        addDeclared(join(p, name))
+      }
+    } else if (/\.md$/i.test(p) && declaredDocs.has(basename(p)) && !files.includes(p)) {
+      files.push(p)
+    }
+  }
+  for (const target of targets) addDeclared(resolve(target))
+}
+
 const factsName = cfg.docs.facts
 let factsPath = factsArg
   ? resolve(factsArg)
@@ -179,12 +260,12 @@ let hasFacts = Boolean(factsPath && existsSync(factsPath))
 // 等于把「没查」说成「查过没问题」。
 const skippedFactRules = []
 if (!hasFacts) {
-  skippedFactRules.push('FX-01', 'FX-02', 'FX-07')
+  skippedFactRules.push('FX-01', 'FX-02', 'FX-07', 'FX-10', 'FX-11')
   factsPath = join(spec.baseDir ?? dirname(resolve(targets[0] ?? process.cwd())), factsName)
   console.log(
     t(
-      `跳过：FX-01 / FX-02 / FX-07（没有事实表 ${factsName}${factsArg ? `（指定了 ${factsArg}）` : '（扫描目录里没有）'}：没有实体清单就没有可对账的尺寸、基址与编号族；用 spec-init --mode write 可生成一份空骨架）`,
-      `skipped: FX-01 / FX-02 / FX-07 (no facts table ${factsName}${factsArg ? ` (${factsArg} was named)` : ' (none in the scanned directory)'}: without an entity list there are no sizes, base addresses or numbering families to reconcile; spec-init --mode write can generate an empty skeleton)`,
+      `跳过：FX-01 / FX-02 / FX-07 / FX-10（没有事实表 ${factsName}${factsArg ? `（指定了 ${factsArg}）` : '（扫描目录里没有）'}：没有实体清单就没有可对账的尺寸、基址、编号族与对象属性正本；用 spec-init --mode write 可生成一份空骨架）`,
+      `skipped: FX-01 / FX-02 / FX-07 / FX-10 (no facts table ${factsName}${factsArg ? ` (${factsArg} was named)` : ' (none in the scanned directory)'}: without an entity list there are no sizes, base addresses, numbering families or per-object attribute sources to reconcile; spec-init --mode write can generate an empty skeleton)`,
     ),
   )
 }
@@ -200,8 +281,16 @@ const entities = Object.entries(facts.entities ?? {}).map(([name, f]) => ({
   forbidBases: new Set((f.forbidBases ?? []).map((b) => normAddr(String(b).replace(/^0x/i, '')))),
   forbidActions: f.forbidActions ?? [],
   scales: new Set((f.scales ?? []).map((s) => normSizeStr(s)).filter((v) => v != null)),
+  subSizes: new Set((f.subSizes ?? []).map((s) => normSizeStr(s)).filter((v) => v != null)),
   forbidScales: new Set((f.forbidScales ?? []).map((s) => normSizeStr(s)).filter((v) => v != null)),
   source: f.source ?? '_facts.json',
+  byDoc: (f.byDoc ?? []).map((o) => ({
+    re: new RegExp(`^${String(o.doc).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+    sizes: o.sizes ? new Set(o.sizes.map((s) => normSizeStr(s)).filter((v) => v != null)) : null,
+    forbidValues: o.forbidValues ? new Set(o.forbidValues.map((s) => normSizeStr(s)).filter((v) => v != null)) : null,
+    subSizes: o.subSizes ? new Set(o.subSizes.map((s) => normSizeStr(s)).filter((v) => v != null)) : null,
+    source: o.source ?? null,
+  })),
 }))
 
 const SIZE_RE = /(\d+(?:\.\d+)?)\s*(GB|MB|KB|kB|B)\b/g
@@ -241,9 +330,27 @@ const cellsOf = (line) => {
   return out
 }
 
+/** 当前正在扫的文档用哪一代口径：base 打底，byDoc 命中的覆盖（R225） */
+let ACTIVE_ENTITIES = entities
+const entitiesFor = (file) => {
+  const base = basename(file)
+  return entities.map((e) => {
+    const ov = e.byDoc.find((o) => o.re.test(base))
+    if (!ov) return e
+    return {
+      ...e,
+      byDocActive: true, // 本文件按这一代口径核：紧邻尺寸必须落在本代登记值里（FX-01b）
+      sizes: ov.sizes ?? e.sizes,
+      forbidValues: ov.forbidValues ?? e.forbidValues,
+      subSizes: ov.subSizes ?? e.subSizes,
+      source: ov.source ?? e.source,
+    }
+  })
+}
+
 const entityHits = (cell) => {
   const hits = []
-  for (const e of entities) {
+  for (const e of ACTIVE_ENTITIES) {
     for (const a of e.aliases) {
       for (const m of cell.text.matchAll(aliasRe(a))) hits.push({ entity: e, at: m.index, len: m[0].length })
     }
@@ -287,6 +394,7 @@ const suggestions = new Map()
 const TOKEN_RE = /(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,15})(?![A-Za-z0-9_])/g // 通用大写标识符，不依赖事实表
 
 for (const file of files) {
+  ACTIVE_ENTITIES = entitiesFor(file) // 同一实体在不同代文档里口径不同（byDoc，R225）
   const lines = readFileSync(file, 'utf8').split(/\r?\n/)
   lines.forEach((line, i) => {
     const n = i + 1
@@ -341,7 +449,11 @@ for (const file of files) {
         // 这类并列句一旦参与判定就全是误报。
         const capWho = capOwner.get(got)
         const capHit = own.length === 1 ? entityFor(own, m.index, 3) : null
-        if (capWho && capHit && !capWho.includes(capHit.name)) {
+        const isSubSize = Boolean(capHit && capHit.subSizes.has(got))
+        // 本代自己就登记了这个尺寸时不算「写成别人的容量」：DTCM 在芯片口径是 128/256 KB，
+        // 在 FPGA 平台口径是 256 KB（与 SRAM 的 256 KB 撞值），此时按 capacities 归属报错纯属噪声。
+        const isOwnSize = Boolean(capHit && capHit.sizes.has(got))
+        if (capWho && capHit && !capWho.includes(capHit.name) && !isSubSize && !isOwnSize) {
           add(
             levelFor(file),
             'FX-01',
@@ -363,7 +475,25 @@ for (const file of files) {
               `${owner.name} is written with module scale ${m[0]}, but its scale is ${[...owner.scales].map(fmtBytes).join(' / ') || '(not registered)'} (source: ${owner.source})`,
             ),
           )
-        } else if (owner.forbidValues.has(got)) {
+        } else if (
+          capHit &&
+          capHit.byDocActive &&
+          capHit.sizes.size > 0 &&
+          !capHit.sizes.has(got) &&
+          !capHit.subSizes.has(got) &&
+          !capHit.scales.has(got)
+        ) {
+          add(
+            levelFor(file),
+            'FX-01',
+            file,
+            n,
+            t(
+              `${capHit.name} 写成了 ${m[0]}，但本代登记的是 ${[...capHit.sizes].map(fmtBytes).join(' / ')}（${basename(file)} 按 byDoc 口径核；源：${capHit.source}）`,
+              `${capHit.name} is written as ${m[0]}, but this generation registers ${[...capHit.sizes].map(fmtBytes).join(' / ')} (${basename(file)} follows the byDoc values; source: ${capHit.source})`,
+            ),
+          )
+        } else if (owner.forbidValues.has(got) && !owner.subSizes.has(got)) {
           add(
             levelFor(file),
             'FX-01',
@@ -844,7 +974,7 @@ const NUM_FAMILIES = (() => {
       re,
       owners: owners.map(String),
       exclude: (f.exclude ?? []).map(String),
-      shortOwners: owners.map((o) => String(o).replace(/\.md$/i, '')),
+      shortOwners: owners.map((o) => basename(String(o)).replace(/\.md$/i, '')),
     }
   })
 })()
@@ -886,7 +1016,9 @@ if (NUM_FAMILIES.length > 0) {
       if (!first) continue
       const fam = NUM_FAMILIES.find((f) => f.re.test(first) && !(f.exclude ?? []).includes(first))
       if (!fam) continue
-      if (fam.owners.includes(name)) {
+      // owners 可以带目录（文档按「是什么」分进 SAFETY/、SECURITY/ 之后就是这种写法），
+      // 认家一律按文件名比，否则所有定义行都会被判成「写在了别处」。
+      if (fam.owners.some((o) => basename(String(o)) === name)) {
         numStats.rows += 1
         continue
       }
@@ -914,6 +1046,302 @@ if (NUM_FAMILIES.length > 0) {
   }
 }
 
+// ---------- FX-08 模块名不带旧分组号：V3 模块清单的「模块」列只写名字 ----------
+// 判据来自 R225，R242 扩到 109：A1…F1 是 V2 模拟分组（A 采样转换／B 前端／C 比较器／D 基准与电源／
+// E 时钟／F 传感）的内部序号。挪进 V3 后与附录 A.3 的封装路线（A1 8×8 QFN-72 / A2 9×9 QFN-76）、
+// A.4 的档位（B1/B2/B3）撞成同名不同义；而模块自己的号已经写在编号列。
+// R242 起 109 附录 A 也删掉了这些前缀（用户 m07398）：一份表去掉、另一份留着，下一轮抄错就回来了，
+// 所以两类模块清单（V3-nn 与 M-nn）都查。M-35／M-72 的删号由 module_check.py 的 GAPS 管，与本规则无关。
+const FX08_ID = /^(?:V3|M)-\d+$/
+const FX08_PREFIX = /^(?![AR]0\s)[A-F]\d\s/
+const fx08 = { rows: 0, bad: 0 }
+for (const file of files) {
+  const lines = readFileSync(file, "utf8").split(/\r?\n/)
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (!line.trimStart().startsWith("|")) continue
+    const cells = line.split("|").slice(1, -1)
+    if (cells.length < 5) continue
+    if (!FX08_ID.test(cells[0].replace(/[*`\s]/g, ""))) continue
+    fx08.rows += 1
+    const mod = cells[1].replace(/[*`]/g, "").trim()
+    const m = mod.match(FX08_PREFIX)
+    if (!m) continue
+    fx08.bad += 1
+    add(
+      "❌",
+      "FX-08",
+      file,
+      i + 1,
+      t(
+        `模块名「${mod}」带了旧分组号 ${m[0].trim()}——A1…F1 是 V2 模拟分组的内部序号（A 采样转换／B 前端／` +
+          "C 比较器／D 基准与电源／E 时钟／F 传感），与附录 A.3 的封装路线 A1/A2、A.4 的 B1/B2/B3 撞名；" +
+          "编号已经写在编号列，模块名只写名字",
+        `module name "${mod}" still carries the legacy group prefix ${m[0].trim()} — A1…F1 are V2 analog-group ` +
+          "serials (A conversion / B front-end / C comparator / D reference & supply / E clock / F sensing) and " +
+          "collide with the packaging routes A1/A2 (appendix A.3) and B1/B2/B3 (A.4); the id column already " +
+          "numbers the row, so the name column should hold just the name",
+      ),
+    )
+  }
+}
+
+// ---------- FX-10 对象属性正本：同一事实只写一次 ----------
+// 一个数字在不同语义下可以合法地不同：DTCM 的「配置容量」是硬件能力（受 2 的幂约束）、
+// 「物理划分」是实现粒度（4×64 KB）、「链接用量」是软件选择。把三者写成「≤ 配置」这种
+// 宽松规则，就会有 R291 那种事：链接写 192 KB、配置写 256 KB，检查报「错误 0 处」。
+// 规则要按「应该是什么」写，不是按「现在是什么」写——所以正本表里每行都要有值，
+// 相等关系要显式写成 eq:<另一属性>，不相等就得写明余量与理由。
+const FX10_OBJECTS = facts.objects ?? {}
+const fx10 = { objects: 0, attrs: 0, bad: 0 }
+const fx10Norm = (v) => {
+  const s = String(v).trim()
+  const bytes = normSizeStr(s)
+  if (bytes != null) return `size:${bytes}`
+  const digits = s.replace(/[*`_,\s]/g, '')
+  if (/^\d+$/.test(digits)) return `int:${Number(digits)}`
+  return `str:${s}`
+}
+const fx10HasVal = (text, want) => {
+  const w = fx10Norm(want)
+  if (w.startsWith('size:')) {
+    const bytes = Number(w.slice(5))
+    for (const m of String(text).matchAll(SIZE_RE)) if (normSize(m[1], m[2]) === bytes) return true
+    return false
+  }
+  if (w.startsWith('int:')) {
+    const digits = w.slice(4)
+    return new RegExp(`(?<![0-9])${digits}(?![0-9])`).test(String(text).replace(/[_,\s]/g, ''))
+  }
+  return String(text).includes(String(want))
+}
+// 「192 KB 不合法」这种句子是在解释为什么错，不是重抄错误值——禁值规则必须放行它，
+// 否则文档里越把道理讲清楚，检查越红。判据：同一行出现否定词即视为解释。
+const FX10_NEG = /不合法|非法|不是|不得|不能|禁止|不允许|不支持|作废|废弃|已被|退回|而非|不得再/
+const fx10File = (name) => {
+  // doc 可带子目录（如 FPGA/113_xxx.md）：先按相对路径尾部匹配，再退回按文件名匹配
+  const norm = String(name).replace(/\\/g, '/')
+  return (
+    files.find((f) => f.replace(/\\/g, '/').endsWith('/' + norm)) ?? files.find((f) => basename(f) === basename(norm))
+  )
+}
+for (const [name, o] of Object.entries(FX10_OBJECTS)) {
+  if (name.startsWith('_')) continue // `_comment` 这类说明键不是对象
+  fx10.objects += 1
+  const docName = String(o.doc ?? '')
+  const docFile = fx10File(docName)
+  if (!docFile) {
+    add(
+      '⚠️',
+      'FX-10',
+      docName || '(未指定 doc)',
+      0,
+      t(
+        `对象 ${name} 的正本文档「${docName}」不在本次扫描集里，本条跳过`,
+        `object ${name}: its source-of-truth doc "${docName}" is not in this scan; skipped`,
+      ),
+    )
+    continue
+  }
+  const lines = readFileSync(docFile, 'utf8').split(/\r?\n/)
+  let from = 0
+  let to = lines.length
+  if (o.section) {
+    const idx = lines.findIndex((l) => l.includes(String(o.section)))
+    if (idx < 0) {
+      fx10.bad += 1
+      add(
+        '❌',
+        'FX-10',
+        docFile,
+        0,
+        t(
+          `对象 ${name} 在 ${docName} 里找不到正本表「${o.section}」——事实表登记了却查不到表，等于没登记`,
+          `object ${name}: source-of-truth table "${o.section}" not found in ${docName} — registered in the facts table but missing in the doc`,
+        ),
+      )
+      continue
+    }
+    from = idx
+    const lvl = (lines[idx].match(/^#+/) ?? ['#'])[0].length
+    for (let i = idx + 1; i < lines.length; i += 1) {
+      const m = lines[i].match(/^(#+)\s/)
+      if (m && m[1].length <= lvl) {
+        to = i
+        break
+      }
+    }
+  }
+  const inTruth = (i) => i >= from && i < to
+
+  for (const [attr, a] of Object.entries(o.attrs ?? {})) {
+    fx10.attrs += 1
+    const label = String(a.label ?? attr)
+    const rows = []
+    for (let i = from; i < to; i += 1) if (lines[i].includes(label)) rows.push(i)
+    if (!rows.length) {
+      fx10.bad += 1
+      add(
+        '❌',
+        'FX-10',
+        docFile,
+        from + 1,
+        t(
+          `正本表里没有属性「${label}」（对象 ${name}.${attr}）——每个属性都要占一行，否则它只能散落在正文里`,
+          `source-of-truth table has no row for "${label}" (object ${name}.${attr}); every attribute needs its own row or it lives only in prose`,
+        ),
+      )
+      continue
+    }
+    if (!rows.some((i) => fx10HasVal(lines[i], a.value))) {
+      fx10.bad += 1
+      add(
+        '❌',
+        'FX-10',
+        docFile,
+        rows[0] + 1,
+        t(
+          `正本表属性「${label}」写的不是 ${a.value}（对象 ${name}）`,
+          `attribute "${label}" in the source-of-truth table does not read ${a.value} (object ${name})`,
+        ),
+      )
+    }
+    if (a.rule === 'pow2') {
+      const bytes = normSizeStr(String(a.value))
+      const ok = bytes != null && bytes >= 4096 && bytes <= 16 * 1024 * 1024 && (bytes & (bytes - 1)) === 0
+      if (!ok) {
+        fx10.bad += 1
+        add(
+          '❌',
+          'FX-10',
+          docFile,
+          rows[0] + 1,
+          t(
+            `对象 ${name}.${label} = ${a.value} 必须是 2 的幂且在 4 KB–16 MB（配置容量受硬件约束，不是软件可挑的）`,
+            `object ${name}.${label} = ${a.value} must be a power of two within 4 KB–16 MB (a configured capacity is hardware-constrained)`,
+          ),
+        )
+      }
+    }
+    const rule = String(a.rule ?? '')
+    if (rule.startsWith('eq:')) {
+      const other = rule.slice(3)
+      const oa = (o.attrs ?? {})[other]
+      if (!oa) {
+        fx10.bad += 1
+        add(
+          '⚠️',
+          'FX-10',
+          docFile,
+          rows[0] + 1,
+          t(
+            `对象 ${name}.${label} 的规则 eq:${other} 指向不存在的属性`,
+            `object ${name}.${label}: rule eq:${other} names an attribute that does not exist`,
+          ),
+        )
+      } else if (fx10Norm(oa.value) !== fx10Norm(a.value)) {
+        fx10.bad += 1
+        add(
+          '❌',
+          'FX-10',
+          docFile,
+          rows[0] + 1,
+          t(
+            `对象 ${name}：${label} = ${a.value} 与 ${other} = ${oa.value} 按规则必须相等（若要保留余量，须在正本表写明余量多少与理由）`,
+            `object ${name}: ${label} = ${a.value} must equal ${other} = ${oa.value} by rule (a reserved margin needs its size and reason in the table)`,
+          ),
+        )
+      }
+    }
+  }
+
+  const aliasList = (o.aliases ?? []).map(String)
+  const forbid = (o.forbid ?? []).map(String)
+  if (!aliasList.length || !forbid.length) continue
+  for (let i = 0; i < lines.length; i += 1) {
+    if (inTruth(i)) continue
+    const line = lines[i]
+    if (!aliasList.some((a) => line.includes(a))) continue
+    if (FX10_NEG.test(line)) continue
+    const bad = forbid.filter((v) => fx10HasVal(line, v))
+    if (!bad.length) continue
+    fx10.bad += 1
+    add(
+      '❌',
+      'FX-10',
+      docFile,
+      i + 1,
+      t(
+        `对象 ${name} 在正文里出现已废弃值 ${bad.join('、')}——该属性的正确值只写在正本表里，正文要引用而不是重抄`,
+        `object ${name}: retired value ${bad.join(', ')} appears in prose — the correct value lives only in the source-of-truth table; prose cites it instead of restating it`,
+      ),
+    )
+  }
+}
+
+// ---------- FX-11 外部 IP 能力声明必须带出处 ----------
+// 事故：把「AHB 主设备进 NIC-400 要外挂 XHB-500 桥」写成既定结论，而 NIC-400 的 TRM 第 1.2 节
+// 明写原生支持 AHB-Lite 从口。这种句子（能力 / 接口 / 是否需要适配）改文档时没人复核，
+// 格式类检查也看不到。本规则不判断真假，只判「有没有出处」：凡是同一行里同时出现
+// 「被声明的外部对象」与「能力断言词」，该行必须带一个出处（章节号、文档名、手册名或路径）；
+// 出处写成本机路径时，路径必须真实存在。没有出处 ⚠️，出处路径不存在 ❌。
+const FX11 = facts.claims ?? null
+const fx11 = { lines: 0, cited: 0, bare: 0, badPath: 0 }
+if (FX11 && Array.isArray(FX11.subjects) && FX11.subjects.length && Array.isArray(FX11.assertions) && FX11.assertions.length) {
+  const subjects = FX11.subjects.map(String)
+  const asserts = FX11.assertions.map((x) => new RegExp(String(x)))
+  const cite = new RegExp(String(FX11.cite ?? '源文档|§\\s*\\d|[A-Za-z]:\\\\|\\.pdf|TRM|datasheet|手册|Reference Manual|Technical Reference'))
+  const skipLine = FX11.skipLine ? new RegExp(String(FX11.skipLine)) : null
+  const pathRe = /[A-Za-z]:\\[^\s`'"，。；）)|]+?\.(?:pdf|md|txt|json)/g
+  for (const file of files) {
+    const base = basename(file)
+    if (Array.isArray(FX11.skipDocs) && FX11.skipDocs.includes(base)) continue
+    let lines
+    try {
+      lines = readFileSync(file, 'utf8').split(/\r?\n/)
+    } catch {
+      continue
+    }
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]
+      if (!subjects.some((x) => line.includes(x))) continue
+      if (!asserts.some((re) => re.test(line))) continue
+      if (skipLine && skipLine.test(line)) continue
+      fx11.lines += 1
+      for (const m of line.matchAll(pathRe)) {
+        if (!existsSync(m[0])) {
+          fx11.badPath += 1
+          add(
+            '❌',
+            'FX-11',
+            file,
+            i + 1,
+            t(
+              `能力声明引用的出处路径不存在：${m[0]}`,
+              `capability claim cites a source path that does not exist: ${m[0]}`,
+            ),
+          )
+        }
+      }
+      if (cite.test(line)) {
+        fx11.cited += 1
+        continue
+      }
+      fx11.bare += 1
+      add(
+        levelFor(file) === '❌' ? '⚠️' : '⚠️',
+        'FX-11',
+        file,
+        i + 1,
+        t(
+          `外部对象的能力 / 接口 / 适配断言没有出处：同一行补上源文档章节、手册名或本机路径（先查资料再下结论）`,
+          `a capability / interface / adaptation claim about an external object has no source: cite a section, manual or local path on the same line (check the reference before concluding)`,
+        ),
+      )
+    }
+  }
+}
+
 const byFile = new Map()
 for (const f of findings) {
   if (!byFile.has(f.file)) byFile.set(f.file, [])
@@ -921,7 +1349,7 @@ for (const f of findings) {
 }
 
 if (asJson) {
-  console.log(JSON.stringify({ facts: relative(process.cwd(), factsPath), config: spec.sourcePath ?? '(defaults)', extracts: fx06, numbering: { families: NUM_FAMILIES.length, rows: numStats.rows, pointers: numStats.pointers }, scanned: files.length, findings }, null, 2))
+  console.log(JSON.stringify({ facts: relative(process.cwd(), factsPath), config: spec.sourcePath ?? '(defaults)', extracts: fx06, moduleNames: { rows: fx08.rows, bad: fx08.bad }, objectAttrs: fx10, numbering: { families: NUM_FAMILIES.length, rows: numStats.rows, pointers: numStats.pointers }, scanned: files.length, findings }, null, 2))
 } else {
   const errs = findings.filter((f) => f.level === '❌').length
   const warns = findings.filter((f) => f.level === '⚠️').length
@@ -1019,6 +1447,46 @@ if (asJson) {
           NUM_FAMILIES.map(familyLabel).join('、'),
         `numbering families (FX-07): ${NUM_FAMILIES.length} families | definition rows ${numStats.rows} | pointer rows ${numStats.pointers} | ` +
           NUM_FAMILIES.map(familyLabel).join(', '),
+      ),
+    )
+  }
+  console.log(
+    t(
+      `模块名（FX-08）：${fx08.rows} 行模块清单｜带旧分组号 ${fx08.bad} 行——A1…F1 属 V2 模拟分组的内部序号，` +
+        '清单里只写名字（它与附录 A.3／A.4 的路线号撞名）',
+      `module names (FX-08): ${fx08.rows} module-list row(s) | with legacy group prefix ${fx08.bad} — ` +
+        'A1…F1 are V2 analog-group serials; the list holds names only (they collide with the route ids in A.3/A.4)',
+    ),
+  )
+  if (Object.keys(FX10_OBJECTS).filter((k) => !k.startsWith('_')).length) {
+    console.log(
+      t(
+        `对象属性正本（FX-10）：${fx10.objects} 个对象｜${fx10.attrs} 条属性｜不符 ${fx10.bad} 处`,
+        `object attribute sources (FX-10): ${fx10.objects} object(s) | ${fx10.attrs} attribute(s) | ${fx10.bad} mismatch(es)`,
+      ),
+    )
+  } else if (hasFacts) {
+    skippedFactRules.push('FX-10')
+    console.log(
+      t(
+        '跳过：FX-10（_facts.json 里没有 objects：不知道哪个对象的哪个属性是正本）',
+        'skipped: FX-10 (no objects in _facts.json: no way to tell which attribute of which object is authoritative)',
+      ),
+    )
+  }
+  if (FX11 && Array.isArray(FX11.subjects) && FX11.subjects.length) {
+    console.log(
+      t(
+        `能力声明出处（FX-11）：${fx11.lines} 条断言｜带出处 ${fx11.cited}｜无出处 ${fx11.bare}｜出处路径不存在 ${fx11.badPath}`,
+        `capability-claim sources (FX-11): ${fx11.lines} claim(s) | cited ${fx11.cited} | uncited ${fx11.bare} | missing path ${fx11.badPath}`,
+      ),
+    )
+  } else if (hasFacts) {
+    skippedFactRules.push('FX-11')
+    console.log(
+      t(
+        '跳过：FX-11（_facts.json 里没有 claims：不知道哪些外部对象的哪类断言要带出处）',
+        'skipped: FX-11 (no claims in _facts.json: no way to tell which external objects need cited capability claims)',
       ),
     )
   }

@@ -102,6 +102,17 @@ Area cost: <x–y mm²>
 
 ## 7. Roll-up
 
+### 7.0 Capacity source-of-truth table (write one fact once)
+
+> When a number is cited in two or more places, write it here only; everywhere else says "see the 7.0 source-of-truth table". Each attribute carries one recomputation rule (discrete / sum / rounding / bound) in the basis column; `scripts/truth-table-check.mjs` recomputes them from the `truthTables` declaration in `_spec-config.json`.
+
+| Entity | Attribute | Value | Basis (recomputation rule) |
+| --- | --- | --- | --- |
+| <ITCM> | configured capacity | <128 KB> | power of two, 4 KB–16 MB |
+| <ITCM> | physical partition | <3 groups: 112 + 8 + 8 = 128 KB> | parts add up to the total |
+| <ITCM> | resources | <25 + 2 + 2 = 29 blocks> | Σ⌈group ÷ 4608 B⌉ |
+| <DTCM> | link usage | <256 KB, used in full> | = capacity (a reserved margin needs its size and reason) |
+
 ### 7.1 Area budget
 
 | Block | Area (mm²) | Share | Note |

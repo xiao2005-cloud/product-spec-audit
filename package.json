@@ -1,8 +1,8 @@
 {
   "name": "product-spec-audit",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "type": "module",
-  "description": "Product-spec skills for DSH: turn a one-line idea into a reviewable spec, then audit it before review. Six skills, eight zero-dependency checkers, Chinese and English, no network, no install scripts.",
+  "description": "Product-spec skills for DSH: turn a one-line idea into a reviewable spec, then audit it before review. Six skills, nine zero-dependency checkers, Chinese and English, no network, no install scripts.",
   "keywords": [
     "dsh",
     "dsh-bundle",
@@ -15,11 +15,6 @@
   ],
   "license": "MIT",
   "author": "Sean.X",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/xiao2005-cloud/product-spec-audit.git"
-  },
-  "homepage": "https://github.com/xiao2005-cloud/product-spec-audit#readme",
   "exports": {
     ".": "./index.js",
     "./package.json": "./package.json",
@@ -35,15 +30,15 @@
     "docs",
     "skills",
     "scripts",
-    "icon.svg",
-    "icon-180.png",
     "spec-config.example.json",
     "facts.example.json",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
     "LICENSE",
-    "!**/_bak/**"
+    "!**/_bak/**",
+    "icon.svg",
+    "icon-180.png"
   ],
   "scripts": {
     "check:docs": "node scripts/check-docs.mjs",
@@ -61,6 +56,11 @@
     "url": "https://github.com/xiao2005-cloud/product-spec-audit/issues",
     "email": "e_way@163.com"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiao2005-cloud/product-spec-audit.git"
+  },
+  "homepage": "https://github.com/xiao2005-cloud/product-spec-audit#readme",
   "publishConfig": {
     "access": "public"
   }

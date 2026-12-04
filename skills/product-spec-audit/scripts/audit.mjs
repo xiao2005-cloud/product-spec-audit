@@ -176,7 +176,22 @@ try {
 
 let spec
 try {
-  spec = loadSpecConfig({ explicitPath: configArg, roots: [dirname(targetPath)] })
+  // 配置按「最近的祖先目录」找。原来只往上找两级：文档放在子目录里（PSIRT 记录库、
+  // 代码工程 README 下面还有一层）时，配置根本没被读进来，那份文档就静默退回默认词表——
+  // 于是同一份文档在根目录跑和在子目录跑，判据不一样，而输出只说「本目录没有 _spec-config.json」，
+  // 看不出是「找得不够深」。向上走到盘根为止，最近的配置生效（子项目自带配置时仍然是它自己说了算）。（R308）
+  const configRoots = (() => {
+    const out = []
+    let d = dirname(targetPath)
+    for (let i = 0; i < 8; i += 1) {
+      out.push(d)
+      const up = dirname(d)
+      if (up === d) break
+      d = up
+    }
+    return out
+  })()
+  spec = loadSpecConfig({ explicitPath: configArg, roots: configRoots })
 } catch (err) {
   process.stderr.write(`${err.message}\n`)
   process.exit(2)
@@ -197,12 +212,19 @@ const SPEC_DOCS = spec.config.audit?.specDocs ?? []
 const skippedRules = new Set(hitProfile?.skip ?? [])
 const skipRule = (id) => skippedRules.has(id)
 
+// 文档自述类型（frontmatter 的 type:）：事件留痕 / 工程说明 / 决策记录这类文档不是规格表，
+// 章节完整性与置信度分级都不适用。可信的做法是「文档自己说它是什么」，不是靠文件名前缀猜——
+// 前缀会撞（01_/05_/10_）、README 又重名，写宽一点就把别的文档一起放过了。
+const AUDIT_TYPES = spec.config.audit?.types ?? {}
+let docType = null
+let typeSkipped = []
+
 // CFG-04 用：本脚本能报出的规则号全集。新增规则时要把号加进这里，否则 profile 的 skip 里写它会被告知
 // 「不是已知规则号」——这正好也提醒：跳过一条不存在的规则，等于什么都没跳。
 const KNOWN_RULES = new Set([
   'FM-01','FM-02','FM-03',
   'SC-01','SC-02','SC-03','SC-04','SC-05','SC-06','SC-07','SC-08',
-  'AT-00','AT-01',
+  'AT-00','AT-01','AT-01a',
   'AR-00','AR-01','AR-02','AR-03','AR-04',
   'DU-01',
   'CF-00','CF-01','CF-02','CF-03','CF-04','CF-05',
@@ -332,12 +354,29 @@ if (!spec.sourcePath) {
   if (PROFILES.length === 0 && SPEC_DOCS.length === 0) {
     pass('CFG-04', t('未配 audit.profiles / audit.specDocs（全规则照跑、文档类型按内容推断）', 'no audit.profiles / audit.specDocs configured (every rule runs, document type inferred from content)'))
   } else {
+    // 前缀对的是「文件名开头」，而文档会按分层放子目录（SAFETY/、SECURITY/…）。
+    // 只读顶层目录时，凡是搬进子目录的文档都配不上，报出一串「前缀写错」的假警告——
+    // 真错（比如把 85_ 写成 58_）就淹在里面了。所以这里递归收集所有 .md 的 basename。
     const mdFiles = (() => {
-      try {
-        return readdirSync(spec.baseDir).filter((f) => f.endsWith('.md'))
-      } catch {
-        return []
+      const out = []
+      const walk = (dir) => {
+        let entries
+        try {
+          entries = readdirSync(dir, { withFileTypes: true })
+        } catch {
+          return
+        }
+        for (const e of entries) {
+          if (e.isDirectory()) {
+            if (e.name === '.git' || e.name === 'node_modules') continue
+            walk(join(dir, e.name))
+          } else if (e.name.endsWith('.md')) {
+            out.push(e.name)
+          }
+        }
       }
+      walk(spec.baseDir)
+      return out
     })()
     const bad = []
     PROFILES.forEach((p, k) => {
@@ -373,6 +412,31 @@ if (!spec.sourcePath) {
         }
       }
     })
+    // audit.types 也是手写：type 名要与文档 frontmatter 对得上，skip 号要真实存在，
+    // 否则要么这份文档没被按类型跳过，要么跳过的是个不存在的号（等于什么都没跳）。
+    for (const [typeName, ids] of Object.entries(AUDIT_TYPES)) {
+      // 显式写 [] 是合法的：意思是「这类文档已登记，但不跳过任何规则」。
+      // 这比「不登记」好——不登记会被当成 typo 报出来，而 [] 说明这是想过的。
+      if (!Array.isArray(ids)) {
+        bad.push(
+          t(
+            `audit.types 的「${typeName}」应该是规则号数组（不跳过就写 []）`,
+            `audit.types "${typeName}" should be an array of rule ids (use [] to skip nothing)`,
+          ),
+        )
+        continue
+      }
+      for (const s of ids) {
+        if (!KNOWN_RULES.has(String(s))) {
+          bad.push(
+            t(
+              `audit.types 的「${typeName}」里「${s}」不是已知规则号`,
+              `audit.types "${typeName}" entry "${s}": not a known rule id`,
+            ),
+          )
+        }
+      }
+    }
     // audit.specDocs 同样是手写前缀：写错一个字，那份文档就悄悄退回「按内容推断」的类型。
     for (const m of SPEC_DOCS) {
       if (!mdFiles.some((f) => f.startsWith(String(m)))) {
@@ -500,6 +564,46 @@ if (fmEnd === -1) {
           `status is "${value}"; expected one of 草案/讨论稿/待评审/已定稿/作废`,
         ),
       )
+    }
+  }
+}
+
+// 文档自述类型 → 按类型跳过（R308）。未登记的 type 要报出来：否则写错一个字，
+// 这份文档就悄悄退回「按规格表检查」，下次跑还是一堆结构类告警，谁也不知道为什么。
+if (fmEnd !== -1) {
+  const fmType = /^type\s*:\s*(\S+)\s*$/m.exec(lines.slice(1, fmEnd).join('\n'))
+  if (fmType) {
+    docType = fmType[1]
+    const extra = AUDIT_TYPES[docType]
+    if (!extra) {
+      add(
+        'warn',
+        'CFG-04',
+        1,
+        t(
+          `frontmatter 的 type「${docType}」没在 audit.types 里登记：本文档按规格表检查，结构类规则会一直报`,
+          `frontmatter type "${docType}" is not declared in audit.types: this document is checked as a spec table`,
+        ),
+      )
+    } else {
+      for (const id of extra) if (KNOWN_RULES.has(String(id))) skippedRules.add(String(id))
+      typeSkipped = [...extra]
+      // 两种说法不能同时对：frontmatter 说「我不是规格表」，audit.specDocs 的前缀却说「你是」。
+      // 这种冲突不会自己暴露——按 type 跳过的规则不跑了，按规格表该查的也不查了，
+      // 结果是一份谁都没认真查过的文档，而报告全绿。（R308 就是这么发现 `05_` 前缀误收 PSIRT 草稿的）
+      // 只在「这个 type 真的豁免了规则」时才算冲突：登记一个空的类型（如 note）只是给旧字段一个
+      // 名字，它并没有声明「我不是规格表」，不能和 audit.specDocs 打架。
+      if (extra.length > 0 && SPEC_DOCS.some((m) => docName.startsWith(String(m)))) {
+        add(
+          'warn',
+          'CFG-04',
+          1,
+          t(
+            `frontmatter 的 type「${docType}」说本文档不是规格表，但 audit.specDocs 的某条前缀把它算成了规格表：两者只能有一个对`,
+            `frontmatter type "${docType}" says this is not a spec table, but an audit.specDocs prefix claims it is: only one can be right`,
+          ),
+        )
+      }
     }
   }
 }
@@ -1083,8 +1187,10 @@ if (skipRule('PN-01')) {
 // 指针必须可解析——文件在、章节能落到一个标题上；指不出去的指针和空章节一样糟，
 // 因为它让人以为「这儿有答案，只是不在这页」。规则判的是「读者能不能找到」，
 // 不是「这份文档有没有自己抄一遍」，所以复述与指针不必二选一。
+// 指针里的文件名允许带目录（`sub/70_某矩阵.md`、`../10_探索纪要.md`）：文档按「是什么」
+// 分进子目录后，只认裸文件名的正则会把对的指针判成「没有指针」，再让人去补一条假的。
 const POINTER_RE =
-  /(详见|参见|另见|见)\s*[`「]?\s*([\w.\-\u4e00-\u9fff]{1,60}\.md)\s*[`」]?\s*(?:的)?\s*(§\s*[\d一二三四五六七八九十]+(?:\.\d+)*|第\s*[\d一二三四五六七八九十]+\s*[章节])?/
+  /(详见|参见|另见|见)\s*[`「]?\s*([\w.\-\u4e00-\u9fff/\\]{1,120}\.md)\s*[`」]?\s*(?:的)?\s*(§\s*[\d一二三四五六七八九十]+(?:\.\d+)*|第\s*[\d一二三四五六七八九十]+\s*[章节])?/
 
 const CN_DIGITS = { 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9' }
 
@@ -1683,7 +1789,7 @@ if (warnTables.length === 0) {
 
 // ---------------------------------------------------------------- CH 决策台账
 
-const ledgerPath = join(dirname(targetPath), cfg.docs.ledger)
+const ledgerPath = join(existsSync(join(dirname(targetPath), cfg.docs.ledger)) ? dirname(targetPath) : (spec.baseDir ?? dirname(targetPath)), cfg.docs.ledger)
 if (!existsSync(ledgerPath)) {
   add(
     'info',
@@ -1735,7 +1841,7 @@ if (!existsSync(ledgerPath)) {
 // 而当时没有任何规则会因此报错——结构、表格、计数都还「通过」。
 // 判据：变更史必须有 R 行；最大编号必须等于标题里声明区间的上界；行内编号必须严格递增。
 
-const changelogPath = join(dirname(targetPath), cfg.docs.changelog)
+const changelogPath = join(existsSync(join(dirname(targetPath), cfg.docs.changelog)) ? dirname(targetPath) : (spec.baseDir ?? dirname(targetPath)), cfg.docs.changelog)
 if (!existsSync(changelogPath)) {
   add(
     'info',
@@ -1827,6 +1933,8 @@ if (asJson) {
         config: spec.sourcePath ?? t('(defaults)', 'defaults'),
         stats: { lines: lines.length, tables: blocks.length, findings: findings.length },
         profile: hitProfile?.name ?? null,
+        type: docType,
+        typeSkipped,
         skipped: [...skippedRules],
         summary: { ...counts, pass: passes.length },
         passes,
@@ -1847,11 +1955,17 @@ if (asJson) {
       `lines ${lines.length} | tables ${blocks.length} | results: ❌ ${counts.error}  ⚠️ ${counts.warn}  ℹ️ ${counts.info}  ✅ ${passes.length}`,
     ),
   )
-  if (hitProfile && skippedRules.size > 0) {
+  if (skippedRules.size > 0 && (hitProfile || docType)) {
+    const label = [
+      hitProfile ? `profile「${hitProfile.name}」` : null,
+      docType ? `type「${docType}」` : null,
+    ]
+      .filter(Boolean)
+      .join(' + ')
     out.push(
       t(
-        `按类型跳过（profile「${hitProfile.name}」）：${[...skippedRules].join('、')} —— 这些规则按规格表结构写，`,
-        `skipped by document type (profile "${hitProfile.name}"): ${[...skippedRules].join(', ')} — these rules are written for a spec-table structure, `,
+        `按类型跳过（${label}）：${[...skippedRules].join('、')} —— 这些规则按规格表结构写，`,
+        `skipped by document type (${label}): ${[...skippedRules].join(', ')} — these rules are written for a spec-table structure, `,
       ) +
         t(
           '对本文档类型不适用；这是「没查」，不是「查过通过」。',

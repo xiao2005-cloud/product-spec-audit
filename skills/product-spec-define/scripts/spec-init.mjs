@@ -242,6 +242,87 @@ function parseStructure(text) {
 
 const wordsOf = (value) => (Array.isArray(value) ? value.flat(2).filter((w) => typeof w === 'string') : []);
 
+// 正本表（truthTables）候选：只提「哪张表像正本表」+ 三列列名，**绝不复算规则**。
+// 规则猜错比不写更糟：写成「链接用量 ≤ 配置容量」就会让 192 KB 与 256 KB 合法并存，
+// 而这正是一条把错误固化成标准的路（见 SKILL §S6.6）。所以 attrs 一律留空，交给人。
+const TT_ATTR_COL = /^(字段|属性|项目|参数|attribute|attributes|field|fieldname|property|item)$/i;
+const TT_VALUE_COL = /^(值|数值|取值|value|values|amount|size|capacity)$/i;
+
+/**
+ * 返回 [{ path:'truthTables.tables', status, value, reason }]
+ * 判定：一张表同时有「属性列」与「值列」，至少 2 行数据、至少 2 个不同实体，
+ * 且值列里有过半单元格带数字——这是「同一实体的一组属性值」的形状。
+ * 区域名取表格上方最近的标题或加粗独行（正本表常写成 **…正本表**）。
+ */
+function detectTruthTables(files, current) {
+  const out = [];
+  for (const f of files || []) out.push(...detectTruthTablesIn(f, current));
+  return out;
+}
+
+function detectTruthTablesIn(specFile, current) {
+  if (!specFile || !existsSync(specFile)) return [];
+  const lines = readText(specFile).split(/\r?\n/);
+  const cells = (l) =>
+    l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const isRow = (l) => /^\s*\|/.test(l);
+  const isSep = (l) => /^\s*\|[\s:|-]*-[\s:|-]*\|?\s*$/.test(l);
+  const declared = Array.isArray(getPath(current, 'truthTables.tables')) ? getPath(current, 'truthTables.tables') : [];
+  const seenKey = new Set(declared.map((d) => `${d && d.doc}|${d && d.section}`));
+  const docName = basename(specFile);
+  const out = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (!isRow(lines[i]) || !isSep(lines[i + 1]) || (i > 0 && isRow(lines[i - 1]))) continue;
+    const header = cells(lines[i]);
+    const attrIdx = header.findIndex((c) => TT_ATTR_COL.test(c));
+    const valueIdx = header.findIndex((c) => TT_VALUE_COL.test(c));
+    if (attrIdx < 0 || valueIdx < 0 || attrIdx === valueIdx) continue;
+    const entityIdx = attrIdx === 0 ? valueIdx + 1 : 0;
+    if (!header[entityIdx]) continue;
+    const rows = [];
+    for (let j = i + 2; j < lines.length && isRow(lines[j]); j++) rows.push(cells(lines[j]));
+    if (rows.length < 2) continue;
+    const entities = new Set(rows.map((r) => (r[entityIdx] || '').replace(/[*`]/g, '').trim()).filter(Boolean));
+    if (entities.size < 2) continue;
+    const withNum = rows.filter((r) => /\d/.test(r[valueIdx] || '')).length;
+    if (withNum * 2 < rows.length) continue;
+    // 区域名：向上找最近的标题或「加粗独行」
+    let section = '';
+    for (let k = i - 1; k >= 0 && k >= i - 8; k--) {
+      const l = lines[k].trim();
+      const h = /^#{1,6}\s+(.*)$/.exec(l);
+      if (h) {
+        section = h[1].replace(/[*`]/g, '').trim();
+        break;
+      }
+      const b = /^\*\*(.+?)\*\*[:：]?$/.exec(l);
+      if (b) {
+        section = b[1].replace(/[*`]/g, '').trim();
+        break;
+      }
+    }
+    if (!section) continue;
+    if (seenKey.has(`${docName}|${section}`)) continue;
+    out.push({
+      path: 'truthTables.tables',
+      status: '新增',
+      value: {
+        doc: docName,
+        section,
+        entityCol: header[entityIdx],
+        attrCol: header[attrIdx],
+        valueCol: header[valueIdx],
+        attrs: {},
+      },
+      reason: t(
+        `「${section}」看起来是正本表（${header[entityIdx]}｜${header[attrIdx]}｜${header[valueIdx]}，${rows.length} 行、${entities.size} 个实体）——已登记表与列名，**复算规则留空**：每条属性该用 pow2／sum／ceil／eq 哪一条只有你知道，猜错会把错误当标准`,
+        `"${section}" looks like a source-of-truth table (${header[entityIdx]} | ${header[attrIdx]} | ${header[valueIdx]}, ${rows.length} rows, ${entities.size} entities) — table and columns registered, **recompute rules left empty**: only you can say whether an attribute is pow2 / sum / ceil / eq, and a wrong guess turns a bug into the standard`,
+      ),
+    });
+  }
+  return out;
+}
+
 // 候选词一律写成「表头/标题里实际出现的那个词」，不做翻译、不做归一化：
 // 配置里存什么，人一眼就能在文档里搜到。
 const ATTR_CANDIDATE = /^(owner|owners|owner\(s\)|attribution|attributed\s+to|responsible|owned\s+by|归属人?|责任人?|负责人)$/i;
@@ -765,6 +846,20 @@ setConfigLang(t.lang);
   // 配置可能还没有 docs.spec（首跑）：那份值时来自本轮检测，用 detected 兜底。
   const vocabulary = detectVocabulary(docs, current, getPath(current, 'docs.spec') || detected['docs.spec']?.value || '');
   const vocabAdded = vocabulary.filter((v) => v.status === '新增');
+  const truthTables = detectTruthTables(
+    (() => {
+      const name = getPath(current, 'docs.spec') || detected['docs.spec']?.value || '';
+      const d = name ? docs.find((x) => x.name === name) : null;
+      // docs.spec 还没定时（新项目第一次跑）退回「目录里所有 .md」：
+      // 正本表的形状够窄（属性列 + 值列 + ≥2 实体 + 值里有数字），不太会误伤；
+      // 而只认 docs.spec 会让全新项目第一次跑永远提不出候选，等于这条机制只对老项目有效。
+      if (d) return [d.file];
+      return docs
+        .filter((x) => x.file && /\.md$/i.test(x.file) && !/^_/.test(x.name || ''))
+        .map((x) => x.file);
+    })(),
+    current,
+  );
 
   // 落盘
   const touched = [];
@@ -806,6 +901,13 @@ setConfigLang(t.lang);
       if (Array.isArray(cur) ? cur.length > 0 : cur !== undefined && cur !== '') continue;
       setPath(next, v.path, v.value);
       touched.push(v.path);
+    }
+    // 正本表：只登记「表 + 列名」，attrs 留空（规则必须人定）。已声明的同 doc+section 不再重复写。
+    for (const tt of truthTables) {
+      const list = Array.isArray(getPath(next, 'truthTables.tables')) ? getPath(next, 'truthTables.tables') : [];
+      if (list.some((d) => d && d.doc === tt.value.doc && d.section === tt.value.section)) continue;
+      setPath(next, 'truthTables.tables', [...list, tt.value]);
+      touched.push(`truthTables.tables（${tt.value.section}）`);
     }
     if (touched.length > 0) {
       next._generated = {
@@ -894,7 +996,7 @@ setConfigLang(t.lang);
   if (args.json) {
     console.log(
       JSON.stringify(
-        { dir, config: cfgPath, mode: args.mode, note: currentNote, rows, vocabulary, indexIssues: indexIssuesNow, indexTouched, indexPathWritten, factsSkeletonWritten, factsCandidates, touched, exitCode: 0 },
+        { dir, config: cfgPath, mode: args.mode, note: currentNote, rows, vocabulary, indexIssues: indexIssuesNow, indexTouched, indexPathWritten, factsSkeletonWritten, factsCandidates, truthTables, touched, exitCode: 0 },
         null,
         2
       )
@@ -922,6 +1024,19 @@ setConfigLang(t.lang);
       for (const v of vocabulary) {
         p.push(`  ${v.path.padEnd(26)} ${statusText(v.status).padEnd(STATUS_COL())} ${v.value.join(' / ')}`);
         p.push(`${' '.repeat(REASON_INDENT())}${v.reason}`);
+      }
+    }
+    if (truthTables.length > 0) {
+      p.push('');
+      p.push(
+        t(
+          '正本表候选（只登记表与列名，复算规则留空交给人）：',
+          'source-of-truth table candidates (table and columns only; recompute rules left empty for a human):',
+        ),
+      );
+      for (const tt of truthTables) {
+        p.push(`  ${tt.value.section}  ${statusText(tt.status).padEnd(STATUS_COL())} ${tt.value.entityCol} | ${tt.value.attrCol} | ${tt.value.valueCol}`);
+        p.push(`${' '.repeat(REASON_INDENT())}${tt.reason}`);
       }
     }
     if (indexIssuesNow.length > 0) {

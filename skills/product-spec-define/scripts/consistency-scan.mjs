@@ -379,18 +379,26 @@ for (const f of files) {
 for (const f of files) {
   const base = path.dirname(path.resolve(f));
   readLines(f).forEach((l, i) => {
-    for (const g of l.matchAll(/(\d{2}_[^\s|`（）()、，。：；]+?\.(?:spdx\.json|png|py|json|txt))/g)) {
+    for (const g of l.matchAll(/(?<![A-Za-z0-9_])(\d{2}_[^\s|`（）()、，。：；]+?\.(?:spdx\.json|png|py|json|txt))/g)) {
       const name = g[1];
-      const candidates = [path.join(base, name)];
-      if (path.resolve(base) !== path.resolve(dir)) candidates.push(path.join(dir, name));
+      // 文件名前可能带目录（`figures/41_x.png`、`../SAFETY/88_x.md`、`HSM/40_x.png`），
+      // 目录已按「是什么」分层后，只拿文件名去同级找会整片误报，故把紧邻的前缀一起解析。
+      const pfx = (l.slice(0, g.index).match(/(?:[^\s|`（）()、，。：；]+)$/) || [''])[0];
+      const tries = pfx ? [pfx + name, name] : [name];
+      const candidates = [];
+      for (const t0 of tries) {
+        candidates.push(path.join(base, t0));
+        if (path.resolve(base) !== path.resolve(dir)) candidates.push(path.join(dir, t0));
+      }
+      const shown = tries[0];
       if (!candidates.some((p) => fs.existsSync(p))) {
         const where = candidates.length > 1
           ? ['（相对本文档目录与规格根目录都找不到）', ' (not found relative to this document\'s directory or the spec root)']
           : ['（相对本文档目录找不到）', ' (not found relative to this document\'s directory)'];
         add('warn', 'IMG-01', f, i + 1,
           t(
-            `引用文件「${name}」不存在${where[0]}——改名、未生成或写错扩展名？`,
-            `referenced file "${name}" does not exist${where[1]} — renamed, never generated, or a wrong extension?`,
+            `引用文件「${shown}」不存在${where[0]}——改名、未生成或写错扩展名？`,
+            `referenced file "${shown}" does not exist${where[1]} — renamed, never generated, or a wrong extension?`,
           ));
       }
     }
