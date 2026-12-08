@@ -129,7 +129,11 @@ node <本包目录>/skills/product-spec-audit/scripts/audit.mjs product-spec/20_
 | `audit.frontmatter` | 缺 YAML frontmatter 的等级（`FM-01`）：`warn` / `error` / `off` | `warn` |
 | `audit.headers.attribution` / `.round` / `.openSection` / `.ledger` | 表头词：归属列、修订表轮次列、开放问题章节、决策台账必需列。内置词含常用英文（`Attribution`、`Round`/`Revision`、`Open questions`…；台账另有 `Decision`/`Basis`/`Status` 组，任一组词全在表里即命中）。**`Owner` 故意不收**——它常指待办负责人，收进来会把普通表格当规格表；用 `Owner` 就把它加进 `.attribution`。四项逐项覆盖，只写 `attribution` 不会抹掉其余三项 | 归属；轮次；开放问题/待决/未决/待验证/验证清单；[[决策,依据,状态], [Decision,Basis,Status], [Decision,Rationale,Status]] |
 | `audit.sectionWords` | `SC-01…SC-08` 的额外章节词：`{ "SC-04": ["actuator drive"] }`，按子串、大小写不敏感地并进该章标题正则 | 空（只用内置词） |
+| `audit.types` / `audit.registerTypes` | 文档自述类型（frontmatter `type:`）→ 该类型跳过的规则号；以及寄存器类规则（`RG-01…RG-05`）对哪些类型生效。只有模块规格这类文档才有「偏移表 + 位域表」结构，别的文档跑寄存器规则只会误报 | `{}`；`["工程说明"]` |
+| `audit.docScopes` / `audit.clockTiers` / `audit.trackedIds` / `audit.moduleRowId` / `audit.revision` | 判断「哪些文档是模块规格」的口径（`types` 与 `paths` 取并集，`types: null` 沿用 `registerTypes`，`paths` 是相对路径通配）；本设计的档位频率清单（留空＝本项目没有这个概念，`NUM-01` 不启用）；已在别处跟踪的编号正则（`NUM-01` 跳过这些）；模块清单行首编号模式（`FX-08`）；修订表的族与方向（`tables: [{ glob, order }]` 逐族声明，`glob` 是相对路径通配、`order` 为 `asc` 新行在表尾 / `desc` 新行在表头下方；未写的键沿用默认，空数组时退回旧的 `scope`／`order` 写法） | 空（按 `registerTypes` 判）；空；空；`^[A-Z]{1,3}-\\d+$`；`tables: []`（退回 `moduleSpec`／`asc`） |
+| `audit.idSets` | 编号正本表（`IDREF-01`）：每项 `{ name, source: { doc, heading, rowPattern, expandRanges }, refPattern, ignoreRows, historyDocs }`。`rowPattern` 与 `refPattern` 都必须含 `(?<id>…)` 捕获组——规则只从这一组拿编号，因此中断号／引脚号／通道号／错误码走的是同一个机制，规则里没有任何具体编号知识；`expandRanges` 默认 true，把「85–88」这类区间展开逐个登记；`ignoreRows` 逐行豁免（修订行等）；空数组＝本项目没有这个概念，规则不启用 | `[]` |
 | `audit.failOn` | 退出码口径：`error` / `warn` / `never`（观察期用） | `error` |
+| `allow` | 已知豁免：`[{ file, rule, contains, reason }]`。`contains` 是**行内容子串指纹**（不是行号，行号会因插行错位）；配了却一条也没匹配到的豁免报 `AL-01`（`audit` 与 `consistency-scan` 各判各自能报的规则号） | `[]` |
 | `trace.requirements` / `trace.evidence` / `trace.tests` / `trace.hazards` / `trace.matrix` | 四份真源与追溯矩阵的文件名（`matrix` 与 `requirements` 都非空才跑） | 空（整项跳过） |
 | `trace.cases` / `trace.toolAllow` / `trace.expectedRequirements` | 产生用例清单的脚本、工具白名单、预期需求条数 | 空；空；0（不校验条数） |
 | `trace.landingValues` / `trace.closureValues` / `trace.gapIds` | 落地形态取值、闭环六类取值、缺口编号全集 | 空（跳过并说明） |
@@ -172,7 +176,7 @@ node <本包目录>/skills/product-spec-audit/scripts/audit.mjs product-spec/20_
 
 `owners` 是「家」，可以多个（真源与汇总矩阵都算），可带目录（`sub/70_某矩阵.md`）。非家文件里出现定义行即 error，**同时带指针词与家的名字**才算合法指针行。`exclude` 用于同形不同义（该短号在别处是器件代号或版本代号）。字段写错（不是数组、缺 `id`、`owners` 空、`re` 非法）直接退出码 2 并指出哪一族哪个键。
 
-**`objects`：对象.属性的正本（`FX-10`）。** `entities` 管「这个值归谁」，`objects` 管「这个对象的这个属性等于多少」。真实事故：一块存储区的**配置容量** 256 KB（2 的幂，硬件定）与**链接用量** 192 KB（软件挑）各写一处，单独看都对，于是长期没人发现它们矛盾；更糟的是当时把规则照**现状**写成「链接 ≤ 配置」，192 < 256 一路通过，错误被固化成标准。
+**`objects`：对象.属性的正本（`FX-10`）。** `entities` 管「这个值归谁」，`objects` 管「这个对象的这个属性等于多少」。真实事故：一块存储区的**配置容量** 512 KB（2 的幂，硬件定）与**链接用量** 384 KB（软件挑）各写一处，单独看都对，于是长期没人发现它们矛盾；更糟的是当时把规则照**现状**写成「链接 ≤ 配置」，192 < 256 一路通过，错误被固化成标准。
 
 | 字段 | 写什么 |
 | --- | --- |
@@ -180,11 +184,11 @@ node <本包目录>/skills/product-spec-audit/scripts/audit.mjs product-spec/20_
 | `doc` / `section` | 正本表所在文档（必填，不在扫描集里只报 ⚠️）与标题（给了就只在该标题到下一个同级标题之间找） |
 | `attrs` | `{ 属性: { label, value, rule } }`：正本表里那一行的行名、正确值、复算规则 |
 | `attrs.*.rule` | `pow2`＝2 的幂且在 4 KB–16 MB；`eq:<另一属性>`＝两者必须相等；省略＝只查「正本里写了这个值」 |
-| `forbid` | 该对象在正文里**不得再出现**的旧值（`192KB`） |
+| `forbid` | 该对象在正文里**不得再出现**的旧值（`384KB`） |
 
 三条判据按「应该」写，不按「现状」写：① 正本表里每个属性必须占一行并写出登记值；② 相等关系写 `eq:`，想留余量就在表里写清「余多少、为什么」，而不是把规则放宽成 `≤`；③ 正文只引用、不重抄——`forbid` 的值在正本表之外出现即报，但同一行带否定词（不合法／不得／作废…）视为解释为什么错，放行。
 
-值按量纲归一（`256KB` 与 `262144B` 同值），纯数字按整数比，其余按字符串包含；跨文档不做禁值（同一个数在上一代规格里可能是另一个对象的合法值）。
+值按量纲归一（`512KB` 与 `524288B` 同值），纯数字按整数比，其余按字符串包含；跨文档不做禁值（同一个数在上一代规格里可能是另一个对象的合法值）。
 
 **日常维护四步**：① `fact-guard.mjs <目录> --suggest` 出候选，复制进去改（它只给候选，不猜哪个对）；② 手工写进 `_facts.json`；③ `forbidValues` 跟着报警长——每次 `FX-01` 说「某实体被写成某尺寸」，当场判断是文档错（改文档）还是这个值本来不属于它（加进它的 `forbidValues`，并加进真正属主的 `sizes`/`capacities`）；④ 值变了就改事实表本身，不在事实表边上补充说明；事实表与规格表冲突时改哪边要留一条变更记录。
 
@@ -271,8 +275,8 @@ product-spec-audit/
 
 ```bash
 npm version minor --no-git-tag-version   # 改版本号并写 CHANGELOG
-git add -A && git commit -m "chore(release): 1.6.0"
-git tag v1.6.0 && git push origin main --follow-tags
+git add -A && git commit -m "chore(release): 1.7.0"
+git tag v1.7.0 && git push origin main --follow-tags
 ```
 
 完整步骤、手工兜底（交互式 2FA）与发布后自检见 [`docs/RELEASING.md`](docs/RELEASING.md)。

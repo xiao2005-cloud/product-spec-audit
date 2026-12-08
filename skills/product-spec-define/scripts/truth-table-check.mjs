@@ -9,14 +9,14 @@
  *
  * 为什么需要它：一个数在不同语义下可以合法地不同——存储器的「配置容量」是硬件能力
  * （受 2 的幂约束）、「物理划分」是实现粒度、「链接用量」是软件选择。把规则按**现状**
- * 写成「链接 ≤ 配置」，就会有那种事：链接写 192 KB、配置写 256 KB，检查报「错误 0 处」，
+ * 写成「链接 ≤ 配置」，就会有那种事：链接写 384 KB、配置写 512 KB，检查报「错误 0 处」，
  * 错误被固化成标准。所以本脚本只认「应该是什么」的四条规则，**有意不提供 ≤**。
  *
  * 用法:
  *   node truth-table-check.mjs [<目录|文件...>] [--config <_spec-config.json>] [--json] [--lang zh|en] [--verbose]
  * 表从 `_spec-config.json` 的 `truthTables` 读（空＝本项目不查）：
- *   [{ "doc": "113_FPGA最小系统规格.md", "section": "TCM 容量正本表",
- *      "entityCol": "TCM", "attrCol": "字段", "valueCol": "值",
+ *   [{ "doc": "平台规格.md", "section": "容量正本表",
+ *      "entityCol": "对象", "attrCol": "字段", "valueCol": "值",
  *      "attrs": { "配置容量": { "rule": "pow2" },
  *                 "物理划分": { "rule": "sum", "total": "配置容量" },
  *                 "资源":     { "rule": "ceil", "from": "物理划分", "unitBytes": 4608 },
@@ -42,8 +42,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeConfig, exitCodeFor, loadSpecConfig, setConfigLang, takeOption } from '../../../lib/spec-config.mjs';
 import { makeT, resolveLang, takeLang } from '../../../lib/i18n.mjs';
+import { splitCells, splitCellsRaw } from '../../../lib/table.mjs';
+
+const USAGE = [
+  'truth-table-check.mjs —— ' + '正本表复算',
+  '',
+  '用法:',
+  '  node truth-table-check.mjs [<目录|文件...>] [--config <_spec-config.json>]',
+  '                            [--lang zh|en] [--fail-on error|warn] [--json] [--verbose]',
+  '',
+  '不给路径时在当前目录找 _spec-config.json。表从它的 truthTables 读（空＝本项目不查）。',
+  '规则: pow2 / sum / ceil / eq / sumOf / mul（有意不提供 ≤，见脚本头注释）。',
+  '规则号: TT-01 复算不成立 | TT-02 正本表之外重抄 | TT-03 表结构/缺行/无法复算 | TT-04 配置错误',
+  '退出码: 0 无 error | 1 到 --fail-on 的线 | 2 参数或配置错误',
+  '',
+  'Usage:',
+  '  node truth-table-check.mjs [<dir|file...>] [--config <_spec-config.json>]',
+  '                            [--lang zh|en] [--fail-on error|warn] [--json] [--verbose]',
+  '',
+  'Without paths it looks for _spec-config.json in the current directory. Tables come from its',
+  'truthTables (empty = nothing to check for this project).',
+  'Exit codes: 0 nothing failed | 1 reached the --fail-on level | 2 bad arguments or config',
+].join('\n') + '\n';
 
 let argv;
+if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) {
+  process.stdout.write(USAGE);
+  process.exit(0);
+}
 let configArg;
 let failOnArg;
 let langArg;
@@ -120,7 +146,7 @@ function parseParts(text) {
   return { parts, total, unit };
 }
 
-const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+const cells = (line) => splitCells(line);
 const isSep = (l) => /^\s*\|[\s:|-]+\|?\s*$/.test(l) && l.includes('-');
 /** 去掉 markdown 修饰与状态标记，方便取值。 */
 const plain = (s) => String(s).replace(/`/g, '').replace(/\*\*/g, '').replace(/^\s*[✅⚠️❌📐🔵🚫]/u, '').trim();
@@ -163,7 +189,7 @@ function firstTable(lines, region) {
 }
 
 /** 值里的「主数」：一个尺寸取它；多个尺寸且互不相同取**和**（`112 KB + 16 KB` = 128 KB）；
- *  多个尺寸但都相等取它们本身（`256 KB（262144 B）` 是同一个数写了两遍，不是两段相加）。 */
+ *  多个尺寸但都相等取它们本身（`512 KB（524288 B）` 是同一个数写了两遍，不是两段相加）。 */
 function valueOf(text) {
   const list = sizesIn(text);
   if (list.length) {
@@ -442,7 +468,7 @@ for (const spec of TABLES) {
     if (!line.trim().startsWith('|')) continue;
     // 只认「实体在第一格」的数据行：变更史里那些 `| R218 | … 面积 6.29–8.51 → 6.64–8.96 |`
     // 每一行都会同时出现实体名与属性名，按整行包含判断会把历史记录全报成副本。
-    const cells = line.split('|').slice(1, -1).map((c) => plain(c));
+    const cells = splitCells(line).map((c) => plain(c));
     if (!cells.length || !cells[0]) continue;
     const head = cells[0];
     for (const entity of seen.keys()) {

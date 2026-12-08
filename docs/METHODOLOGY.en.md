@@ -104,9 +104,9 @@ Every row below is a problem that was actually corrected; the numbers come from 
 
 | Anti-pattern | Symptom | Root cause | Fix |
 | --- | --- | --- | --- |
-| Over-design | ΣΔ cut from 8 channels mandatory to 2–4 channels optional; TCM cut from 2.5 MB to 384 KB | Requirement strength was never graded, "want" and "must" were written on the same row | Force three-level strength grading in S2; "should" items may not enter the baseline area |
-| Pin blind spot | Pins never counted; the 26–38 pins of the EtherCAT PHY missed; a small package that cannot hold 129 pins | The presentation layer was skipped, the spec was written from function only | Add up the S4 pin budget item by item, before package selection |
-| Misattributed area | 20% of the memory area booked against the TCM, when the bulk is actually Flash | Area was never attributed per block, only totalled | Every S3 row carries an area cost; the roll-up table can be re-added and checked |
+| Over-design | channel count cut from mandatory to optional; a local RAM cut from 2 MB to 512 KB | Requirement strength was never graded, "want" and "must" were written on the same row | Force three-level strength grading in S2; "should" items may not enter the baseline area |
+| Pin blind spot | Pins never counted; the few dozen pins of an external PHY missed; a small package that cannot hold them all | The presentation layer was skipped, the spec was written from function only | Add up the S4 pin budget item by item, before package selection |
+| Misattributed area | 20% of the memory area booked against the local RAM, when the bulk is actually Flash | Area was never attributed per block, only totalled | Every S3 row carries an area cost; the roll-up table can be re-added and checked |
 | Internal contradiction | In one document the PWM channel count is 24 in one place and 36 in another | No consistency check, it relied on the human eye | Automated check: one parameter, one value |
 | Confidence conflation | Training memory, second-hand teardown, self-derived numbers and datasheet evidence all written as the same kind of statement | No grading system | Four tiers + a legend; an unmarked cell counts as 🚫 |
 | Union without cost | The spec table covers every scenario, but nobody can say what it is worth | S5 missing | Deliver the S5 P&L table in the same batch as the spec table |

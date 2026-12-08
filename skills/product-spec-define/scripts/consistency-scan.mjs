@@ -21,8 +21,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { compile, describeConfig, exitCodeFor, isSkippedDir, loadSpecConfig, setConfigLang, takeOption } from '../../../lib/spec-config.mjs';
+import { compile, describeConfig, docTypeOf, exitCodeFor, isSkippedDir, loadSpecConfig, setConfigLang, takeOption } from '../../../lib/spec-config.mjs';
 import { makeT, resolveLang, takeLang } from '../../../lib/i18n.mjs';
+import { splitCells } from '../../../lib/table.mjs';
 
 let argv;
 let configArg;
@@ -113,10 +114,50 @@ if (files.length === 0) {
   process.exit(2);
 }
 
+// 本脚本能报的规则号。AL-01 只用它来判「这条豁免归不归我管」：allow[] 是各扫描器共用的，
+// 别的脚本的条目在这里永远匹配不上，替它报失效就是假警报。
+const SCAN_RULES = new Set([
+  'TB-01', 'TB-02', 'SUM-01', 'SUM-02',
+  'IDX-01', 'IDX-02', 'IDX-03',
+  'SEQ-01', 'IMG-01', 'VR-01', 'ST-01',
+  'CNT-01', 'CN-01', 'CN-02', 'GL-01',
+  'SC-09', 'LIST-01', 'REV-01', 'AL-01',
+]);
+
 const issues = [];
-const add = (level, rule, file, line, msg) => issues.push({ level, rule, file, line, msg });
+// 已知豁免（配置 allow[]）：告警都对，但有些行永远不该改——追加式变更史里的历史行提到
+// 改名前的文件名，按「只追加不回改」的规矩留着是对的。每次都报，人就开始整体忽略告警。
+// 指纹用行内容子串而不是行号：行号会因前面插一行而整体错位，豁免会挂到别的告警上。
+const ALLOW = []; // 配置装进来后填充（见下方 loadSpecConfig 之后）
+const allowed = [];
+const lineCache = new Map();
+const lineText = (file, line) => {
+  if (!lineCache.has(file)) {
+    try {
+      lineCache.set(file, fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n'));
+    } catch {
+      lineCache.set(file, []);
+    }
+  }
+  return lineCache.get(file)[line - 1] ?? '';
+};
+const add = (level, rule, file, line, msg) => {
+  if (ALLOW.length > 0 && file) {
+    const base = path.basename(file);
+    const text = line > 0 ? lineText(file, line) : '';
+    const hit = ALLOW.find(
+      (a) => a.hits >= 0 && a.rule === rule && a.file === base && (text === '' || text.includes(a.contains)),
+    );
+    if (hit) {
+      hit.hits += 1;
+      allowed.push({ level, rule, file, line, msg, reason: hit.reason });
+      return;
+    }
+  }
+  issues.push({ level, rule, file, line, msg });
+};
 const readLines = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').split('\n');
-const cellsOf = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+const cellsOf = (l) => splitCells(l);
 const numOf = (s) => {
   const norm = s.replace(/\*\*/g, '').replace(/[%％]/g, '').replace(/[，,\s]/g, '');
   return /^-?\d+(?:\.\d+)?$/.test(norm) ? parseFloat(norm) : null;
@@ -163,6 +204,150 @@ for (const f of files) {
           ));
       }
     }
+  }
+}
+
+// ---------- LIST-01 编号列表必须连号升序 ----------
+for (const f of files) {
+  const L = readLines(f);
+  let block = [];
+  const flush = () => {
+    if (block.length >= 2) {
+      for (let i = 1; i < block.length; i++) {
+        if (block[i].num !== block[i - 1].num + 1) {
+          add(
+            'warn', 'LIST-01', f, block[i].n,
+            t(
+              `编号列表断号：上一项是 ${block[i - 1].num}，本项是 ${block[i].num}（应为 ${block[i - 1].num + 1}）。` +
+                '常见原因：插入新条目时贴错了位置，或插入后没改后续编号',
+              `numbered list out of order: previous item is ${block[i - 1].num}, this one is ${block[i].num} (expected ${block[i - 1].num + 1}). ` +
+                'common causes: the new item was pasted in the wrong place, or later numbers were not renumbered after insertion',
+            ),
+          );
+          break;
+        }
+      }
+    }
+    block = [];
+  };
+  L.forEach((l, i) => {
+    const m = l.match(/^(\d+)\.\s/);
+    if (m) block.push({ n: i + 1, num: parseInt(m[1], 10) });
+    else if (l.trim() !== '') flush();
+  });
+  flush();
+}
+
+// ---------- REV-01 模块修订表必须按轮次升序、版本号严格递增无重号（R355） ----------
+// 版本号接受「主.次」任意写法（0.10、1.0、1.12 都算），轮次单元格允许带后缀（`R326（补）`）
+const REV_HDR = /^\|\s*版本\s*\|/;
+const REV_SEP = /^\|[\s:|-]+\|$/;
+const REV_VER = /^\|\s*(\d+\.\d+)\s*\|/;
+const REV_ROUND = /\bR(\d{3,4})\b/;
+// 只查配置圈定的「模块规格」（audit.docScopes），方向由 audit.revision.order 决定：
+//   asc  = 新行在表尾、轮次与版本号递增（多数模块规格）
+//   desc = 新行在表头下方、轮次与版本号递减（有的项目把最新写在最上面）
+// 这两件事都不能写死：本包要能服务两种约定。
+function checkRevisionTables(cfg) {
+  // 逐族方向（audit.revision.tables，相对路径通配）；为空时退回 audit.revision.scope/order 旧写法。
+  const legacy = { re: null, order: cfg.revisionOrder };
+  const tables = cfg.revisionTables && cfg.revisionTables.length ? cfg.revisionTables : [legacy];
+  const dirOf = (f) => {
+    const p = String(f).replace(/\\/g, '/');
+    const hits = tables.filter((tb) => (tb.re ? tb.re.test(p) : cfg.inScope(cfg.revisionScope, f, docTypeOf(f))));
+    return hits.length ? hits[0].order : null;
+  };
+  for (const f of files) {
+  const dir = dirOf(f);
+  const asc = dir !== 'desc';
+  const orderZh = asc ? '升序' : '降序';
+  const orderEn = asc ? 'ascending' : 'descending';
+  const lines = readLines(f);
+  // 一个文件里可能有多张修订表（例如顶部「文档版本」表 + 正文的逐轮修订表）；
+  // 每张表各有各的序列，必须分开判，否则把它们混成一串就是误报。
+  const groups = [];
+  let inTable = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (REV_HDR.test(l) && i + 1 < lines.length && REV_SEP.test(lines[i + 1])) {
+      groups.push({ hdr: i + 1, bodyRows: 0, rows: [] });
+      inTable = true;
+      i += 1; // 跳过表头下一行的分隔行，否则它会被当成「表结束」
+      continue;
+    }
+    if (!inTable) continue;
+    if (!/^\|/.test(l)) {
+      inTable = false; // 空行或正文段落：本表结束
+      continue;
+    }
+    const g = groups[groups.length - 1];
+    g.bodyRows++;
+    const m = l.match(REV_VER);
+    if (!m) continue;
+    const [maj, min] = m[1].split('.').map((x) => parseInt(x, 10));
+    const rd = l.match(REV_ROUND);
+    g.rows.push({ n: i + 1, v: m[1], vk: maj * 100000 + min, r: rd ? parseInt(rd[1], 10) : null, rl: rd ? `R${rd[1]}` : '—' });
+  }
+  const hdrLine = groups.length ? groups[0].hdr : 0;
+  const bodyRows = groups.reduce((a, g) => a + g.bodyRows, 0);
+  const rows = groups.length ? groups[0].rows : [];
+  // 有修订表、却没有任何 tables 条目覆盖：方向未知，本包不猜——报一行，不静默跳过
+  if (hdrLine && !dir) {
+    add(
+      'info', 'REV-01', f, hdrLine,
+      t(
+        '这张修订表没有被任何 audit.revision.tables 条目覆盖，方向未知，本规则对它未生效。' +
+          '要查它就给它的族加一条 glob（如 SECURITY 目录下的 *.md），不查就把它移出被扫范围',
+        'no audit.revision.tables entry covers this revision table, so its direction is unknown and it was left unchecked. ' +
+          'add a glob for its family (e.g. *.md under SECURITY) to check it',
+      ),
+    );
+    continue;
+  }
+  // 表里确实有数据行、却一行都没解析出来：列结构变了，规则会静默失效——报出来
+  // （只有表头 + 分隔行、没有任何数据行的空表不报）
+  if (hdrLine && bodyRows > 0 && rows.length === 0) {
+    add(
+      'info', 'REV-01', f, hdrLine,
+      t(
+        '修订表表头存在，但没有任何行能被识别出「版本」列，本规则对这份文件未生效。' +
+          '若确实改过表结构，请同步 REV_VER 正则，否则这一份等于没查',
+        'a revision-table header exists but no row exposes a version cell, so this rule did not check this file. ' +
+          'if the table shape was changed on purpose, update REV_VER — otherwise this file went unchecked',
+      ),
+    );
+  }
+  for (const g of groups) {
+    if (g.rows.length < 2) continue;
+    revPairs(f, g.rows, asc, orderZh, orderEn);
+  }
+}
+
+// 一张表内的逐对校验：版本严格单调、轮次不倒序。
+function revPairs(f, rows, asc, orderZh, orderEn) {
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    const verBad = asc ? b.vk <= a.vk : b.vk >= a.vk;
+    const roundBad = a.r !== null && b.r !== null && (asc ? b.r < a.r : b.r > a.r);
+    if (verBad)
+      add(
+        'error', 'REV-01', f, b.n,
+        t(
+          `${b.v}（${b.rl}）的版本号不${asc ? '大于' : '小于'}上一行 ${a.v}（${a.rl}，L${a.n}）——修订表必须按版本严格${orderZh}、无重号。` +
+            '常见原因：新行贴在了表尾之外的位置，或插行后没有给后续行重新编号',
+          `${b.v} (${b.rl}) is not ${asc ? 'greater' : 'less'} than the previous row ${a.v} (${a.rl}, L${a.n}) — version numbers must strictly ${asc ? 'increase' : 'decrease'} with no duplicates. ` +
+            'common causes: the new row was pasted outside the table tail, or later rows were not renumbered after insertion',
+        ),
+      );
+    if (roundBad)
+      add(
+        'error', 'REV-01', f, b.n,
+        t(
+          `轮次${asc ? '倒序' : '顺序反了'}：上一行是 ${a.rl}，本行是 ${b.rl}——修订表必须按轮次${orderZh}排列`,
+          `round out of order: previous row is ${a.rl}, this one is ${b.rl} — revision rows must be sorted by round ${orderEn}`,
+        ),
+      );
+  }
   }
 }
 
@@ -231,6 +416,9 @@ try {
 t = makeT(resolveLang({ explicit: langArg, config: spec.config }));
 setConfigLang(t.lang);
 const cfg = compile(spec.config);
+checkRevisionTables(cfg);
+// 只在配置读成功后才知道豁免清单；扫描在下面才跑，所以在这里填充是安全的。
+for (const [i, a] of (spec.config.allow ?? []).entries()) ALLOW.push({ ...a, idx: i, hits: 0 });
 const skipped = [];
 
 const pick = (name) => {
@@ -381,7 +569,7 @@ for (const f of files) {
   readLines(f).forEach((l, i) => {
     for (const g of l.matchAll(/(?<![A-Za-z0-9_])(\d{2}_[^\s|`（）()、，。：；]+?\.(?:spdx\.json|png|py|json|txt))/g)) {
       const name = g[1];
-      // 文件名前可能带目录（`figures/41_x.png`、`../SAFETY/88_x.md`、`HSM/40_x.png`），
+      // 文件名前可能带目录（`figures/41_x.png`、`../safety/88_x.md`、`hsm/40_x.png`），
       // 目录已按「是什么」分层后，只拿文件名去同级找会整片误报，故把紧邻的前缀一起解析。
       const pfx = (l.slice(0, g.index).match(/(?:[^\s|`（）()、，。：；]+)$/) || [''])[0];
       const tries = pfx ? [pfx + name, name] : [name];
@@ -802,11 +990,29 @@ if (!glossaryFile) {
 }
 
 // ---------- 输出 ----------
+// 配了却一条也没匹配到的豁免要报出来：它要么是告警已经修好（那就删掉这一条），
+// 要么指纹写错（那就等于豁免挂着没生效、告警其实还在响）。两种情况都得有人看一眼。
+for (const a of ALLOW) {
+  if (a.hits > 0) continue;
+  // 只判本脚本能报的号：别的脚本的条目由那个脚本自己判。否则每加一条审计侧豁免，
+  // 整仓扫描就多一条「没匹配到」的假警报，人又会开始整体忽略告警。
+  if (!SCAN_RULES.has(a.rule)) continue;
+  issues.push({
+    level: 'warn',
+    rule: 'AL-01',
+    file: a.file,
+    line: 0,
+    msg: t(
+      `allow 里这条豁免没匹配到任何告警（文件 ${a.file}／规则 ${a.rule}／指纹「${a.contains}」）：告警已消失，或指纹已改，删掉这条`,
+      `this allow entry matched no finding (file ${a.file} / rule ${a.rule} / fingerprint "${a.contains}"): the finding is gone, or the fingerprint changed — delete the entry`,
+    ),
+  });
+}
 const errors = issues.filter((x) => x.level === 'error');
 const warns = issues.filter((x) => x.level === 'warn');
 const infos = issues.filter((x) => x.level === 'info');
 if (JSONOUT) {
-  console.log(JSON.stringify({ files, config: spec.sourcePath ?? '(defaults)', skipped, coverage: { files: files.length, cn01Checked, cn01Unverifiable, cn01IdSourcesOutsideScan: [...cn01OutsideUsed.keys()] }, errors: errors.length, warns: warns.length, infos: infos.length, issues }, null, 2));
+  console.log(JSON.stringify({ files, config: spec.sourcePath ?? '(defaults)', skipped, coverage: { files: files.length, cn01Checked, cn01Unverifiable, cn01IdSourcesOutsideScan: [...cn01OutsideUsed.keys()] }, errors: errors.length, warns: warns.length, infos: infos.length, issues, allowed: allowed.map((a) => ({ rule: a.rule, file: path.basename(a.file), line: a.line, reason: a.reason, msg: a.msg })) }, null, 2));
 } else {
   const rel = (p) => path.basename(p);
   for (const x of issues) {
@@ -821,6 +1027,18 @@ if (JSONOUT) {
     ),
   );
   console.log(describeConfig(spec, t));
+  // 豁免必须出现在汇总里，和「跳过」同一个道理：读者只看末行，
+  // 「0 告警」与「5 条告警被豁免」在末行必须看得出区别。
+  if (allowed.length > 0) {
+    const byReason = new Map();
+    for (const a of allowed) byReason.set(a.reason, (byReason.get(a.reason) ?? 0) + 1);
+    console.log(
+      t(
+        `已知豁免 ${allowed.length} 条：${[...byReason].map(([r, n]) => `${r}（${n}）`).join('；')}`,
+        `known exemptions: ${allowed.length} finding(s): ${[...byReason].map(([r, n]) => `${r} (${n})`).join('; ')}`,
+      ),
+    );
+  }
   for (const s of skipped) console.log(t(`跳过：${s}`, `skipped: ${s}`));
   // 跨文件规则要整目录跑：单文件时明确说一句，否则「全绿」会被当成「查过了」。
   if (files.length === 1) {

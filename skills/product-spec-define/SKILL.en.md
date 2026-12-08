@@ -59,7 +59,7 @@ When you change an architecture, swap a core, change a package or change a proce
 
    Pass the **whole spec directory in** (a file list also works; a directory is expanded recursively, skipping `_bak`/`node_modules`/dot-directories). Cross-file rules (the real count behind `CN-01`, the terminology table in `GL-01`, the companion files for `SUM`/`IDX`) only hold when "the source file is in the scanned set": scan one or two files and the rules are skipped while the output still looks green — the script then prints a "only 1 file scanned this run" notice line and writes the out-of-set files it actually used into the "skipped" line. Do not read green as "checked".
 
-   It checks seven kinds of "is the same thing still consistent across places": `TB-01` table column counts (a new row missing a pipe, a whole block of rows appended to the end of another table), `SC-09` duplicate section numbers, `SUM-01` whether the roll-up total equals the sum of the parts, `IDX-01/02` whether a referenced number exceeds the actual maximum, `CN-01` whether a hand-written "共 N 条" (N items) equals the real count of numbered items (taken from the whole spec directory, not just the scanned set), `CN-02` whether the parts in one row add up to the stated total, `GL-01` whether the body uses a word bare that sits in the terminology table's `不要写` (do-not-write) column. `--json` emits structured results (including `coverage`: how many files were scanned, how many `CN-01` pairs were checked, which out-of-set files the numbering came from); exit code 1 means an error. Historical comparisons written as "old range → new range" (for example `R1–R8 → R1–R12`) pass automatically; a table with no configured vocabulary prints "skipped".
+   It checks nine kinds of "is the same thing still consistent across places": `TB-01` table column counts (a new row missing a pipe, a whole block of rows appended to the end of another table), `TB-02` a table split in two by a blank line (the rows after the gap silently stop belonging to the header), `LIST-01` numbered-list gaps (a new item inserted in the wrong place, or the numbers after it never renumbered — `TB-01` only looks at tables and cannot see a `1. 2. 3.` list), `SC-09` duplicate section numbers, `SUM-01` whether the roll-up total equals the sum of the parts, `SUM-02` whether the total row is the last row of its table (otherwise rows added later silently fall outside the total), `IDX-01/02` whether a referenced number exceeds the actual maximum, `CN-01` whether a hand-written "共 N 条" (N items) equals the real count of numbered items (taken from the whole spec directory, not just the scanned set), `CN-02` whether the parts in one row add up to the stated total, `GL-01` whether the body uses a word bare that sits in the terminology table's `不要写` (do-not-write) column, `REV-01` whether every revision table follows the direction its family declares in `audit.revision.tables`, with strictly increasing, duplicate-free version numbers (families are pinned by globs; several tables in one file are judged separately; a table that no entry covers is reported as "uncovered, rule not applied" instead of being skipped silently). `--json` emits structured results (including `coverage`: how many files were scanned, how many `CN-01` pairs were checked, which out-of-set files the numbering came from); exit code 1 means an error. Historical comparisons written as "old range → new range" (for example `R1–R8 → R1–R12`) pass automatically; a table with no configured vocabulary prints "skipped".
 6. **Record it**: conclusions go into the "why" column of the revision log (`修订记录`); anything unresolved goes into open questions with a clear statement of which number it decides.
 
 Verdict: if after a change you only touched the new parts and nothing else moved by a single character, there is probably a dangling argument nobody found. Run both scripts before delivering: `audit.mjs` owns "is each place self-consistent" (including `FS-02`, which catches "declares a mechanism retired while elsewhere still cites it as a source"), and `consistency-scan.mjs` owns "is the same thing still consistent across places". **Neither checks whether the conclusion is right** — that is a human reading job.
@@ -115,7 +115,7 @@ A number that appears twice has two futures. For any (entity, attribute) pair th
 1. **One row per attribute**: `entity / attribute / value / basis`, e.g. `ITCM / configured capacity / 128 KB / must be a power of two`, `ITCM / resources / 29 blocks / Σ⌈group ÷ 4608 B⌉`.
 2. **Never repeat the number elsewhere** — write "see the source-of-truth table". Every repetition is one more place to drift, and nobody knows how many copies exist when the value changes.
 3. **Give each attribute a recomputation rule**. The four common kinds:
-   - **Discrete**: "must be a power of two" / "must be a multiple of 4 KB" — the hardware parameter table only accepts these steps; 192 KB is not a typo but a non-existent setting.
+   - **Discrete**: "must be a power of two" / "must be a multiple of 4 KB" — the hardware parameter table only accepts these steps; 384 KB is not a typo but a non-existent setting.
    - **Sum**: "parts add up to the total" — a changed split with an unchanged total shows up here.
    - **Rounding**: "resources = Σ⌈part ÷ unit capacity⌉" — **round per part, then sum**; rounding the total afterwards loses blocks.
    - **Bound**: "usage ≤ capacity". **This one is dangerous**: if the intent is "use it all", the rule must say "=". Written as "≤", the checker endorses the error (see the real incident below).
@@ -124,7 +124,7 @@ A number that appears twice has two futures. For any (entity, attribute) pair th
 
 **Who proposes the table**: step 0 (`scripts/spec-init.mjs`) already scans for it (attribute column + value column + >= 2 entities + mostly numeric values), proposes the section and the three column names into `truthTables`, and leaves **`attrs` empty** - the rules must be a human decision, because "which rule applies" is a judgement call and guessing a loose one turns that judgement into an endorsement by the checker.
 
-Real incident: a platform wrote DTCM configured 256 KB, the linker script 192 KB, and the stack top based on 192; the checker's rule was "link usage ≤ capacity", so all three inconsistencies **passed** with "0 errors". Lesson: **a rule loosened to match the current text does not protect the document — it freezes the error.** When writing a rule, ask "would this catch the spelling I believe is right?"; if not, the rule was copied from the status quo.
+Real incident: a platform wrote its on-chip RAM as 512 KB, the linker script as 384 KB, and the stack top based on 384; the checker's rule was "link usage ≤ capacity", so all three inconsistencies **passed** with "0 errors". Lesson: **a rule loosened to match the current text does not protect the document — it freezes the error.** When writing a rule, ask "would this catch the spelling I believe is right?"; if not, the rule was copied from the status quo.
 
 ## S6.7 Capability claims about external IP: check the reference, then conclude
 
@@ -138,6 +138,41 @@ Sentences of the form "external IP / device / standard X **does not support** �
 Mechanical check: `fact-guard` **FX-11** reads `claims` from `_facts.json` (`subjects` + `assertions` + optional `cite` / `skipDocs`); a line with both a subject and an assertion but no source → ⚠️; a cited path that does not exist → ❌. **It judges whether a source exists, not whether it was read correctly**; step 1 is what actually prevents the error — the tool only makes a miss easier to spot.
 
 Counter-example (really happened): "AHB master into NIC-400 needs an external XHB-500 bridge" stood as the topology for several rounds with format, number and source-of-truth checks all green; the NIC-400 TRM §1.2 says AHB-Lite slave ports are native, and that TRM sat in the local reference directory.
+
+## S6.8 Module specs: one synthesizable block per file
+
+The spec table answers "what does this chip contain"; the people writing RTL need "under what contract is
+this block implemented". Folding the latter into the spec table ruins the table (an area item of 0.01 mm²
+and 30 register bit fields in one table) and slows both sides down — so split it into one file per block and
+leave only an index in the main spec.
+
+Start from `assets/module-spec-template.en.md` (Chinese: `assets/module-spec-template.md`): eleven sections —
+functional boundary / register set / states and behaviour / error reporting / parameters and timing / pins
+and clocks / acceptance criteria / implementation and DFT / still waiting on system level / reference
+comparison / revision history. Three places people get wrong:
+
+1. **Set `type: 工程说明` in the frontmatter.** That line makes it audited as a module spec (required sections,
+  pin budget and open-question rules are skipped) instead of as a spec table missing half its chapters. Register
+  the type name in `audit.types` of `_spec-config.json`; if you call it something else, register that.
+2. **Two register tables and seven hard rules** (section 2 of the template): one offset is one 32-bit word;
+   anything ≥33 bits must be split across two offsets, stating which write starts the operation and what
+   happens on a half write; offsets are 4-byte aligned and unique; every register in the bit-field table must
+   exist in the offset table; every field name cited in prose must have a bit number; one bit-field table
+   accounts for all 32 bits — unlisted bits are reserved (read 0, write ignored) and interior holes must be
+   named. The first five and the seventh are machine-checked by **RG-01…RG-05 / RG-07** in `audit.mjs`
+   (`audit.registerTypes` decides which types are checked); the sixth — read-back semantics — can only be
+   written by a human.
+3. **Never leave "still waiting on system level" empty.** A module spec is written precisely while the system
+   level is open, so "no unknowns" is a lie; state what is blocked and what changes once it is decided.
+
+Keep the criterion count in sync with the index table in the main spec (block | file | criteria | one-line
+open item). When the two disagree the index has quietly become an outdated table of contents.
+
+Counter-examples (all real): a CRC block packed a 48-bit stream descriptor into one offset (`ADDR[31:0]` and
+`LEN[47:32]`) — fine on paper, unimplementable in silicon; another block cited `IBI_OVR` in three places while
+the bit-field table had no such bit; six registers kept reserved bits between fields without ever saying they
+were reserved (`CTL[3]`, `ADDR[15:10]`, …). None was a typo: a document where "the table is the contract"
+simply had no machine check. `RG-01`, `RG-05` and `RG-07` now catch all three.
 
 ## Before delivery
 
@@ -168,9 +203,10 @@ The origin of these seven gates and the real defect behind each one are in `docs
 
 ## Resources
 
-- `scripts/truth-table-check.mjs` — source-of-truth table recomputation (zero-dependency): reads the `truthTables` declarations in `_spec-config.json` (`doc` / `section` / column names / `attrs`), locates the table region and recomputes every attribute: `pow2` (a power of two inside a given range), `sum` (parts add up to the total it states, and match another attribute), `ceil` (each part = ⌈bytes ÷ unitBytes⌉, total = Σ), `eq` (equal to another attribute; with `allowMargin` a smaller value is allowed but the margin amount and reason must be on the same line). It also reports `TT-02` "the same entity+attribute is listed again in another table" (worked examples in prose do not count). **`≤` is deliberately absent** — a rule written as loosely as the current state freezes the bug in place (counter-example in §S6.6). `TT-01` recomputation fails / `TT-02` restated / `TT-03` table structure or missing attribute / `TT-04` config error; `--json`, `--verbose`, `--lang`, `--fail-on error|warn`. With no declarations it prints "skipped" and exits 0.
+- `scripts/truth-table-check.mjs` — source-of-truth table recomputation (zero-dependency): reads the `truthTables` declarations in `_spec-config.json` (`doc` / `section` / column names / `attrs`), locates the table region and recomputes every attribute: `pow2` (a power of two inside a given range), `sum` (parts add up to the total it states, and match another attribute), `ceil` (each part = ⌈bytes ÷ unitBytes⌉, total = Σ), `eq` (equal to another attribute; with `allowMargin` a smaller value is allowed but the margin amount and reason must be on the same line). It also reports `TT-02` "the same entity+attribute is listed again in another table" (worked examples in prose do not count). **`≤` is deliberately absent** — a rule written as loosely as the current state freezes the bug in place (counter-example in §S6.6). `TT-01` recomputation fails / `TT-02` restated / `TT-03` table structure or missing attribute / `TT-04` config error; `--json`, `--verbose`, `--lang`, `--fail-on error|warn`, `--help`. With no declarations it prints "skipped" and exits 0.
 - `assets/spec-template.md` — the full skeleton: frontmatter, legend, ten-section structure (including the review rehearsal), four-column headers, roll-up and open-question styles. Read it with a file-reading tool by path, then copy and adapt.
 - `assets/ledger-template.md` — decision ledger skeleton: three tables (decisions / unadopted warnings / rejected ideas).
+- `assets/module-spec-template.md` — module-spec skeleton (the eleven sections from S6.8), including the seven hard rules for the two register tables and how they map to `RG-01…RG-05` / `RG-07`.
 - `scripts/consistency-scan.mjs` — cross-section consistency scan (zero-dependency): **takes a directory (expanded recursively) or a file list**; cross-file rules need the whole directory. Table column counts, subsection numbering continuity, duplicate section numbers, roll-up totals, numbering ranges and caps, dangling cross-references, companion-file existence (looked up both in the same directory and in the spec root), whether to-be-verified items still track deleted configuration, ledger status and D-reference integrity, reconciliation of count sentences against the real numbered items (taken from the whole spec directory), bare use of a word from the terminology table's `不要写` (do-not-write) column. Run it after changing any number; it catches "you changed the number at A, the copy at B is still on the previous round".
 - `scripts/impact.mjs` — impact search (zero-dependency, always exits 0): give it keywords (`--all` requires co-occurrence) and it lists every hit as "file › section + line number + original text + table/number/value", then separately summarizes "where else the same value appears". Use it to search dependencies backwards before a change. It is a search, not a check: it issues no verdict and must not be cited as evidence that "nothing is wrong".
 - `scripts/spec-init.mjs` — generation and drift detection for key files (zero-dependency): `--mode detect` (default, report only) / `write` (fill blanks) / `sync` (fix keys that point at files which do not exist) / `check` (for commit hooks, exit 1 on drift or a missing required key). **It only fills blanks and never overwrites an existing non-empty value**; when the config and the detector each point at a real file it reports 不同 (different) and hands it to a human; anything it cannot infer is reported as 待确认 (to be confirmed). It also reads **`docs.spec` only** and checks the header and section vocabulary: when the attribution column, the open-questions section or the round column of the revision table is not written with the default word, or a section heading looks like one of `SC-0x` but matches no built-in word, it proposes adding the observed word to `audit.headers.*` / `audit.sectionWords.SC-0x` (observed words only, never translated; an existing non-empty vocabulary is reported as 待确认 (to be confirmed) instead of being changed). It also prints candidates for the fact table "the same address/value appears in several documents", but **does not write them into `_facts.json`**.

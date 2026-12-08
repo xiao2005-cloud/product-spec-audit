@@ -171,9 +171,9 @@
     "_comment": "正本表：一个数被两处以上引用时，只在一张表里写一次。规则按「应该是什么」写，不按「现在是什么」写——写成「链接用量 ≤ 配置容量」就等于允许两个值并存。truth-table-check.mjs 复算。",
     "tables": [
       {
-        "doc": "113_FPGA最小系统规格.md",
-        "section": "TCM 容量正本表",
-        "entityCol": "TCM",
+        "doc": "平台规格.md",
+        "section": "容量正本表",
+        "entityCol": "对象",
         "attrCol": "字段",
         "valueCol": "值",
         "attrs": {
@@ -292,6 +292,56 @@
     "specDocs": [
       "20_规格定义.md"
     ],
+    "types": {
+      "_comment": "文档自述类型（frontmatter 的 type:）→ 该类型要跳过的规则号。结构类规则（SC-0x 必备章节、PN-0x 引脚预算、OP-01 开放问题、AR-04 面积合计）是按「规格表」写的；一份单模块规格、一份决策记录、一份流程手册的结构是另一套，对着它们报只会训练人忽略告警。这里是一个示例：type 写「工程说明」的文档（模块规格就属于这类）不按规格表查，但要跑寄存器类规则（见 registerTypes）。",
+      "工程说明": [
+        "SC-01",
+        "SC-02",
+        "SC-03",
+        "SC-04",
+        "SC-05",
+        "SC-06",
+        "SC-07",
+        "SC-08",
+        "PN-01",
+        "OP-01",
+        "AR-04",
+        "CF-00",
+        "CF-01"
+      ],
+      "决策记录": ["SC-01", "PN-01", "OP-01", "AR-04"]
+    },
+    "_comment_registerTypes": "寄存器类规则（RG-01…RG-06）对哪些 type 生效：偏移重复/不对齐、位域越界或重叠、正文引用的位域名没有定义。只有模块规格这类文档才有「偏移表 + 位域表」的结构，对别的文档跑会把正文里的 ABC_DEF 当成未定义位域名，所以默认只认「工程说明」。",
+    "registerTypes": [
+      "工程说明"
+    ],
+    "_comment_docScopes": "哪些文档算「模块规格」：按 frontmatter type 圈，或按相对路径通配圈（* 不跨目录、**/ 零或多级），两者取并集。types: null 表示沿用 registerTypes；写空数组 [] 表示只认 paths。NUM-01／NUM-02／PAIR-01 与修订表检查都按这个 scope 走。",
+    "docScopes": {
+      "moduleSpec": { "types": ["工程说明"], "paths": ["modules/*.md"] }
+    },
+    "_comment_clockTiers": "本设计有哪些档位频率：NUM-01 用它判断「正文里出现的频率该不该交代是谁的函数」。values 形如 [50, 100, 200]，留空＝本项目没有「主频档」概念，规则会明说未启用而不是静默通过；labelHint 只在报错里当例子用（如「@核心时钟=100 MHz 档」）。",
+    "clockTiers": { "unit": "MHz", "values": [], "labelHint": "" },
+    "_comment_trackedIds": "已经在别处被跟踪的编号（正则源码数组）：NUM-01 跳过写在它们同一行的频率常量——那些数字的出处由另一套规则管。",
+    "trackedIds": [],
+    "_comment_idSets": "编号正本表（IDREF-01）：每项声明一类编号的正本在哪、正文怎么引用。source.rowPattern 与 refPattern 都必须含 (?<id>…) 捕获组，规则只从这一组拿编号；source.expandRanges 默认 true，捕获到「85–88」这类区间会展开逐个登记；ignoreRows 逐行豁免（修订表的行、保留号段的描述句）。留空 = 本项目没有这个概念，规则不启用。",
+    "idSets": [
+      {
+        "name": "irq",
+        "source": {
+          "doc": "modules/*.md",
+          "heading": "中断分配表",
+          "rowPattern": "^\\|\\s*(?<id>[\\d\u2013\\-]+)\\s*\\|",
+          "expandRanges": true
+        },
+        "refPattern": "(?<![\\u4e00-\\u9fa5])\u53f7\\s*(?<id>\\d+)",
+        "ignoreRows": ["^\\|\\s*\\d+\\.\\d+\\s*\\|"],
+        "historyDocs": true
+      }
+    ],
+    "_comment_moduleRowId": "模块清单里「行首编号」的模式：FX-08 用它圈定哪些表格行算模块清单行（这些行的「模块」列不许带上一代的分组前缀）。各项目编号前缀不同，按自己的写。",
+    "moduleRowId": "^[A-Z]{1,3}-\\d+$",
+    "_comment_revision": "修订表检查（REV-01）的族与方向：tables 逐族声明 [ { glob, order } ]，glob 是相对路径通配（**/ 表示零或多级目录），order 为 asc 表示新行加在表尾（版本号递增），desc 表示新行加在表头下方（版本号递减）。可只写 tables，scope/order 沿用默认；tables 为空时退回 scope/order 的旧写法。",
+    "revision": { "scope": "moduleSpec", "order": "asc", "tables": [ { "glob": "modules/*.md", "order": "asc" } ] },
     "sectionProfile": "auto",
     "draftMaxSections": 4,
     "frontmatter": "warn",
@@ -360,5 +410,14 @@
       "内部讨论稿",
       "仅供内部"
     ]
-  }
+  },
+  "allow": [
+    {
+      "_comment": "已知豁免：有些告警是对的但不能修（典型：追加式变更史里的历史行提到搬家前的文件名，按「只追加不回改」的规矩保留是对的）。每次都报，人就开始整体忽略告警。每条必须写全 file / rule / contains / reason，指纹用**行内容子串**而不是行号——行号会因前面插一行而整体错位，把豁免挂到另一条告警上；行内容一改，指纹就匹配不上，告警自己回来。配了却一条也没匹配到的豁免，扫描结束时会以 AL-01 报出来（告警已消失，或指纹写错了）。",
+      "file": "90_变更史.md",
+      "rule": "IMG-01",
+      "contains": "| R311 | 2026-12-03 |",
+      "reason": "R311 记的是把文件搬进 SAFETY/、SECURITY/ 的动作本身，正文里的旧文件名必须原样保留"
+    }
+  ]
 }

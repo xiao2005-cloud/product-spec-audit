@@ -2,7 +2,7 @@
 // spec-init.mjs —— 在规格目录里生成并同步「关键文件」：_spec-config.json 与抽件索引。
 //
 // 为什么要有这个脚本：`_spec-config.json` 里全是文件名与词表，文档一改名
-// （20_规格定义.md → 20_v2_规格定义.md）配置就静默指向空气——脚本读不到就
+// （规格定义改了个名）配置就静默指向空气——脚本读不到就
 // 静默跳过整类检查，看起来还是「全部通过」。这类漂移靠人盯不住，得靠对比目录现状。
 //
 // 四条硬规矩（写进本文件的实现，也写进 README）：
@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { CONFIG_FILENAME, DEFAULTS, isSkippedDir, SECTION_GROUPS, sectionGroupRe, setConfigLang } from '../../../lib/spec-config.mjs';
 import { makeT, resolveLang, takeLang } from '../../../lib/i18n.mjs';
+import { splitCells } from '../../../lib/table.mjs';
 
 const MODES = ['detect', 'write', 'sync', 'check'];
 
@@ -147,10 +148,27 @@ function countOf(text, re) {
 
 // 每个候选文档的「长相」：用内容里的结构性标记判断它是什么，而不是只信文件名。
 // 文件名可以改，表头与编号前缀改起来成本高，判据更稳。
-function profileDoc(file, text) {
+/**
+ * 文档是不是「已退休」：只在 frontmatter 与文首警示条里找，不在正文里扫——正文提到
+ * 「V2 已退休」是常见写法，按全文判会把现行规格也标成退休。
+ * 退休文档不参与角色推断：已退休的旧版规格常仍留在库中供历史引用解析，
+ * 名字与内容都像规格，按体积排序它会压过现行正本。
+ */
+function isRetired(text) {
+  const head = text.split('\n').slice(0, 40).join('\n')
+  const statusLine = (head.match(/^\s*(?:状态|status)\s*[:：].*$/gim) || []).join('\n')
+  if (/(作废|已退休|已废止|retired|deprecated|superseded|withdrawn)/i.test(statusLine)) return true
+  return /本文件已(?:退休|作废|废止)|this (?:file|document) (?:is|has been) (?:retired|withdrawn|superseded)/i.test(head)
+}
+
+function profileDoc(file, text, dir) {
   return {
     file,
+    // name 只用于文件名正则；对人展示与写进配置的值一律用 rel——
+    // 配置里的值通常是相对路径（可带子目录），拿裸文件名去比会天天报「不同」。
     name: basename(file),
+    rel: relative(dir, file).split(/[\\/]/).join('/'),
+    retired: isRetired(text),
     lines: text.split('\n').length,
     idMatrix: /主矩阵/.test(text) && /反向矩阵/.test(text),
     idLedger: /\|\s*编号\s*\|\s*日期\s*\|/.test(text) && /决策/.test(text),
@@ -209,13 +227,7 @@ function parseStructure(text) {
   const headings = [];
   const tableHeaders = [];
   const isRow = (s) => /^\s*\|/.test(s);
-  const cells = (s) =>
-    s
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
+  const cells = (s) => splitCells(s);
   for (let i = 0; i < lines.length; i++) {
     const h = HEADING_RE.exec(lines[i]);
     if (h) {
@@ -243,7 +255,7 @@ function parseStructure(text) {
 const wordsOf = (value) => (Array.isArray(value) ? value.flat(2).filter((w) => typeof w === 'string') : []);
 
 // 正本表（truthTables）候选：只提「哪张表像正本表」+ 三列列名，**绝不复算规则**。
-// 规则猜错比不写更糟：写成「链接用量 ≤ 配置容量」就会让 192 KB 与 256 KB 合法并存，
+// 规则猜错比不写更糟：写成「链接用量 ≤ 配置容量」就会让 384 KB 与 512 KB 合法并存，
 // 而这正是一条把错误固化成标准的路（见 SKILL §S6.6）。所以 attrs 一律留空，交给人。
 const TT_ATTR_COL = /^(字段|属性|项目|参数|attribute|attributes|field|fieldname|property|item)$/i;
 const TT_VALUE_COL = /^(值|数值|取值|value|values|amount|size|capacity)$/i;
@@ -263,8 +275,7 @@ function detectTruthTables(files, current) {
 function detectTruthTablesIn(specFile, current) {
   if (!specFile || !existsSync(specFile)) return [];
   const lines = readText(specFile).split(/\r?\n/);
-  const cells = (l) =>
-    l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const cells = (l) => splitCells(l);
   const isRow = (l) => /^\s*\|/.test(l);
   const isSep = (l) => /^\s*\|[\s:|-]*-[\s:|-]*\|?\s*$/.test(l);
   const declared = Array.isArray(getPath(current, 'truthTables.tables')) ? getPath(current, 'truthTables.tables') : [];
@@ -472,6 +483,8 @@ function inferRoles(dir, docs) {
   const out = {};
   const claim = new Set();
   const conflicts = [];
+  // 退休文档不进角色池：它们名字像、内容像，但已经不是任何角色的现行真源。
+  const live = docs.filter((d) => !d.retired);
 
   const take = (key, hit, reason) => {
     if (!hit) return;
@@ -479,24 +492,24 @@ function inferRoles(dir, docs) {
     // docs.spec 和 docs.explore，而后者会让 impact 把规格正文当「历史文档」降级、
     // 也让 GL-01 之类按历史口径少报——错得很安静。
     if (claim.has(hit.doc.file)) {
-      const takenBy = Object.entries(out).find(([, v]) => v.value === hit.doc.name)?.[0] ?? '?';
-      conflicts.push({ key, file: hit.doc.name, takenBy });
+      const takenBy = Object.entries(out).find(([, v]) => v.value === hit.doc.rel)?.[0] ?? '?';
+      conflicts.push({ key, file: hit.doc.rel, takenBy });
       return;
     }
-    out[key] = { value: hit.doc.name, reason, confidence: hit.score >= 4 ? 'high' : 'medium' };
+    out[key] = { value: hit.doc.rel, reason, confidence: hit.score >= 4 ? 'high' : 'medium' };
     claim.add(hit.doc.file);
   };
 
   // 文件名优先（命中就给满分），内容标记兜底。矩阵必须先认，否则它会被当成需求真源。
   // 同名族里怎么选：按内容指标（FS/EV/STL 编号密度），不要按文件体积——
   // 「信息安全核心规格」和「功能安全核心规格」名字只差两个字，体积大不等于它是需求真源。
-  const nameHit = (re) => docs.filter((d) => re.test(d.name));
+  const nameHit = (re) => live.filter((d) => re.test(d.name));
   const byName = (re, scorer = null) => {
     const pool = nameHit(re);
     if (pool.length === 0) return null;
     if (pool.length === 1) return { doc: pool[0], score: 6 };
     const ranked = [...pool].sort((a, b) => (scorer ? scorer(b) - scorer(a) : b.lines - a.lines));
-    return { doc: ranked[0], score: 5, ambiguous: pool.map((d) => d.name) };
+    return { doc: ranked[0], score: 5, ambiguous: pool.map((d) => d.rel) };
   };
 
   // 两条证据链分两轮走：**先按文件名扫一遍所有角色，再按内容扫一遍**。
@@ -508,71 +521,71 @@ function inferRoles(dir, docs) {
     {
       key: 'trace.matrix',
       name: /追溯矩阵/,
-      content: () => pickByScore(docs.filter((d) => d.idMatrix), () => 3),
+      content: () => pickByScore(live.filter((d) => d.idMatrix), () => 3),
       reason: t('含「主矩阵 / 反向矩阵」两份表', 'holds both a "main matrix" and a "reverse matrix" table'),
     },
     {
       key: 'trace.requirements',
       name: /核心规格/,
       nameScore: (d) => (d.idMatrix ? -1 : d.fs),
-      content: () => pickByScore(docs.filter((d) => d.fs > 5 && !d.idMatrix), (d) => d.fs),
+      content: () => pickByScore(live.filter((d) => d.fs > 5 && !d.idMatrix), (d) => d.fs),
       reason: t('FS 编号最多的一份，且不是追溯矩阵', 'the document with the most FS IDs that is not the trace matrix'),
     },
     {
       key: 'trace.evidence',
       name: /证据包/,
       nameScore: (d) => (d.idMatrix ? -1 : d.ev),
-      content: () => pickByScore(docs.filter((d) => d.ev > 2 && !d.idMatrix), (d) => d.ev),
+      content: () => pickByScore(live.filter((d) => d.ev > 2 && !d.idMatrix), (d) => d.ev),
       reason: t('EV 编号最多的一份', 'the document with the most EV IDs'),
     },
     {
       key: 'trace.tests',
       name: /测试库|STL/,
       nameScore: (d) => d.stl,
-      content: () => pickByScore(docs.filter((d) => d.stl > 2), (d) => d.stl),
+      content: () => pickByScore(live.filter((d) => d.stl > 2), (d) => d.stl),
       reason: t('STL 用例编号最多的一份', 'the document with the most STL case IDs'),
     },
     {
       key: 'trace.hazards',
       name: /HARA|危害/,
       nameScore: (d) => d.hz + d.sr,
-      content: () => pickByScore(docs.filter((d) => d.hz > 2 && d.sr > 0), (d) => d.hz + d.sr),
+      content: () => pickByScore(live.filter((d) => d.hz > 2 && d.sr > 0), (d) => d.hz + d.sr),
       reason: t('HZ 与 SR 同时出现的一份（SR→HZ 的权威）', 'the one document carrying both HZ and SR (authoritative for SR→HZ)'),
     },
     {
       key: 'docs.ledger',
       name: /决策台账/,
-      content: () => pickByScore(docs.filter((d) => d.idLedger), () => 3),
+      content: () => pickByScore(live.filter((d) => d.idLedger), () => 3),
       reason: t('表头是「编号 / 日期 / 决策 / 依据」', 'header is "ID / date / decision / basis"'),
     },
     {
       key: 'docs.changelog',
       name: /变更史/,
-      content: () => pickByScore(docs.filter((d) => d.idChangelog), () => 3),
+      content: () => pickByScore(live.filter((d) => d.idChangelog), () => 3),
       reason: t('表头是「轮次 / 改了什么 / 为什么」', 'header is "round / what changed / why"'),
     },
     {
       key: 'docs.glossary',
       name: /术语|缩语/,
-      content: () => pickByScore(docs.filter((d) => d.idGlossary), () => 3),
+      content: () => pickByScore(live.filter((d) => d.idGlossary), () => 3),
       reason: t('表头是「词 / 全称 / 定义」', 'header is "term / full name / definition"'),
     },
     {
       key: 'docs.review',
       name: /评审|前瞻/,
-      content: () => pickByScore(docs.filter((d) => d.idReview && !d.idLedger), () => 2),
+      content: () => pickByScore(live.filter((d) => d.idReview && !d.idLedger), () => 2),
       reason: t('含评审预判与开放问题', 'contains review predictions and open questions'),
     },
     {
       key: 'docs.explore',
       name: /探索/,
-      content: () => pickByScore(docs.filter((d) => d.idExplore), () => 2),
+      content: () => pickByScore(live.filter((d) => d.idExplore), () => 2),
       reason: t('含场景矩阵与集成边界', 'contains a scenario matrix and integration boundaries'),
     },
     {
       key: 'docs.spec',
       name: /规格定义/,
-      content: () => pickByScore(docs.filter((d) => d.idSpec), () => 2),
+      content: () => pickByScore(live.filter((d) => d.idSpec), () => 2),
       reason: t('含规格表（归属列，或「置信度 + 来源/代价」两列）', 'contains the spec table (an attribution column, or the confidence + source/cost pair)'),
     },
   ];
@@ -651,7 +664,7 @@ function inferPsirt(dir) {
   const indexFile = readdirSync(root, { withFileTypes: true })
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md') && /PSIRT/i.test(d.name))
     .map((d) => d.name)[0];
-  return { dir: root === dir ? '.' : basename(root), index: indexFile || '', cases: found.length };
+  return { dir: relative(dir, root).split(/[\\/]/).join('/') || '.', index: indexFile || '', cases: found.length };
 }
 
 // ── 现状读取 ────────────────────────────────────────────────────────────────
@@ -708,7 +721,7 @@ function main() {
   t = makeT(resolveLang({ explicit: langArg, config: current }));
 setConfigLang(t.lang);
 
-  const docs = listFiles(dir, { ext: '.md', maxDepth: 2 }).map((f) => profileDoc(f, readText(f)));
+  const docs = listFiles(dir, { ext: '.md', maxDepth: 2 }).map((f) => profileDoc(f, readText(f), dir));
   const inferred = inferRoles(dir, docs);
   const detected = inferred.roles;
   const conflicts = inferred.conflicts;

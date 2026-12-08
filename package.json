@@ -1,8 +1,8 @@
 {
   "name": "product-spec-audit",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "type": "module",
-  "description": "Product-spec skills for DSH: turn a one-line idea into a reviewable spec, then audit it before review. Six skills, nine zero-dependency checkers, Chinese and English, no network, no install scripts.",
+  "description": "Product-spec skills for DSH: turn a one-line idea into a reviewable spec, then audit it before review. Six skills, nine zero-dependency scripts, Chinese and English, no network, no install scripts.",
   "keywords": [
     "dsh",
     "dsh-bundle",
@@ -23,6 +23,7 @@
     "./lib/*": "./lib/*"
   },
   "files": [
+    "icon-180.png",
     "index.js",
     "cordis.patch.yml",
     "lib",
@@ -30,15 +31,14 @@
     "docs",
     "skills",
     "scripts",
+    "icon.svg",
     "spec-config.example.json",
     "facts.example.json",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
     "LICENSE",
-    "!**/_bak/**",
-    "icon.svg",
-    "icon-180.png"
+    "!**/_bak/**"
   ],
   "scripts": {
     "check:docs": "node scripts/check-docs.mjs",

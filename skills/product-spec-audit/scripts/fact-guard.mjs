@@ -11,7 +11,7 @@
 //
 // 用法:
 //   node fact-guard.mjs .                       # 扫目录下所有 *.md（递归，跳过 _v1 等历史快照）
-//   node fact-guard.mjs 20_规格定义.md 76_*.md   # 只扫指定文件
+//   node fact-guard.mjs 20_规格定义.md 30_*.md   # 只扫指定文件
 //   node fact-guard.mjs . --facts _facts.json    # 指定事实表（默认在扫描目录找 _facts.json）
 //   node fact-guard.mjs . --suggest              # 只输出「候选实体」供扩充 _facts.json
 //   node fact-guard.mjs . --json                 # 机器可读输出
@@ -23,17 +23,17 @@
 // 三条规则的边界（故意保守，宁可漏报也不制造噪声）：
 //   FX-01 尺寸：只认「实体名紧邻（同格内 ≤12 字符）的尺寸」，且必须落在 sizes 允许集里
 //   FX-02 基址：同上，≤20 字符；成对出现的区间端点（0xA–0xB）不算基址，跳过
-//   实体的 byDoc：同一个实体在不同代文档里口径不同（V3 的 SRAM 256 KB vs V2 1 MB）。
-//               base 是旧一代、byDoc 列出新一代，跨代共存而不是互相覆盖（R225）
+//   实体的 byDoc：同一个实体在不同代文档里口径不同（本代 512 KB、上一代 1 MB）。
+//               base 是旧一代、byDoc 列出新一代，跨代共存而不是互相覆盖
 //   实体的 subSizes：宏粒度与子区（`SRAM 32 KB 宏`、`RRAM 的审计区 32 KB`）不是容量主张，
-//                 参与容量归属判定就会把「子块」当成「总量」，故先排除（R225）
+//                 参与容量归属判定就会把「子块」当成「总量」，故先排除
 //   FX-03 动作：禁配动作只在「同格内距该动作最近的实体」上判定，不做全文共现
 //   FX-05 引用：契约档（文件名前缀见配置 facts.implDocs）里地址只许引用单源，不许写字面量
 //   FX-07 编号族：每个编号族的定义行只许出现在登记册（_facts.json 的 numbering.families）声明的
 //        owner 文件里，别处只许写指针行（含「指针 / 详见 / 见 / →」）。判据：同一个编号只能有一个定义行。
 //   FX-06 引文：台账里「原文关键句（逐字截取）」必须能在声明的抽件里逐字命中（配置 extracts.*）
-//   FX-08 模块名：模块清单（行首 V3-nn 或 M-nn）的「模块」列只写名字——A1…F1 是 V2 模拟分组的内部
-//              序号，挪进 V3 后会与附录 A.3 的封装路线 A1/A2、A.4 的 B1/B2/B3 撞名（编号列已给号）
+//   FX-08 模块名：模块清单（行首编号匹配 audit.moduleRowId）的「模块」列只写名字——「字母+数字」前缀
+//              是上一代的内部分组序号，挪进本代后会与封装路线之类的编号撞名（编号列已给号）
 //        来源靠「所在小节标题 + 同行的出处/来源列」认，索引里 file 留空＝该来源没有可用抽件（如扫描件）
 // 结论：写进 _facts.json 的实体是「零噪声断言」；没写进去的靠 --suggest 逐步纳管。
 
@@ -108,7 +108,7 @@ const USAGE = [
     '    "pointerWords": ["pointer", "see also", "see", "→"],',
   ),
   '    "families": [',
-  '      { "id": "X", "re": "X-\\d{2}", "owners": ["20_规格定义.md", "14_追溯矩阵.md"],',
+  '      { "id": "X", "re": "X-\\d{2}", "owners": ["20_规格定义.md", "40_追溯矩阵.md"],',
   t(
     '        "exclude": ["R0", "R1"] }   // exclude：首格是这些值的行不算定义行（同形不同义，如核名）',
     '        "exclude": ["R0", "R1"] }   // exclude: rows whose first cell is one of these are not definition rows (same shape, different meaning, e.g. a core name)',
@@ -134,26 +134,26 @@ const USAGE = [
     '  "objects": {                    // 对象.属性正本（FX-10 用；省略＝不查这条）',
     '  "objects": {                    // per-object attribute source of truth (used by FX-10; omit = rule not checked)',
   ),
-  t('    "DTCM": {', '    "dtcm": {'),
+  t('    "RAM_A": {', '    "ram_a": {'),
   t(
-    '      "aliases": ["DTCM"],',
-    '      "aliases": ["DTCM"],',
+    '      "aliases": ["RAM_A"],',
+    '      "aliases": ["RAM_A"],',
   ),
   t(
-    '      "doc": "113_FPGA最小系统规格.md",   // 正本所在文档（必填）',
-    '      "doc": "113_FPGA_min_system.md",    // doc holding the source of truth (required)',
+    '      "doc": "平台规格.md",   // 正本所在文档（必填）',
+    '      "doc": "platform_spec.md",    // doc holding the source of truth (required)',
   ),
   t(
-    '      "section": "TCM 容量正本表",        // 正本表标题（可省；省了就在全文找）',
-    '      "section": "TCM capacity table",    // table heading (optional; omitted = search the whole doc)',
+    '      "section": "容量正本表",        // 正本表标题（可省；省了就在全文找）',
+    '      "section": "capacity table",    // table heading (optional; omitted = search the whole doc)',
   ),
   t(
-    '      "forbid": ["192KB"],                // 该对象在正文里不得再出现的值（可省）',
-    '      "forbid": ["192KB"],                // values the object must not repeat in prose (optional)',
+    '      "forbid": ["384KB"],                // 该对象在正文里不得再出现的值（可省）',
+    '      "forbid": ["384KB"],                // values the object must not repeat in prose (optional)',
   ),
   t(
-    '      "attrs": { "link": { "label": "链接用量", "value": "256KB", "rule": "eq:capacity" } }',
-    '      "attrs": { "link": { "label": "link usage", "value": "256KB", "rule": "eq:capacity" } }',
+    '      "attrs": { "link": { "label": "链接用量", "value": "512KB", "rule": "eq:capacity" } }',
+    '      "attrs": { "link": { "label": "link usage", "value": "512KB", "rule": "eq:capacity" } }',
   ),
   t(
     '      // rule：pow2（2 的幂且在 4 KB–16 MB）｜eq:<另一属性>（两者必须相等）；省略＝只查「正本里写了这个值」',
@@ -212,7 +212,7 @@ const cfg = compile(spec.config)
 HISTORY_DOC = cfg.historyDocRe
 
 // 上一代口径的文档（配置 facts.historyDocs 点名）：里面的数字是「旧的」而不是「错的」，
-// 命中降级为提醒而不是错误。V3 落地后 V2 正是这种文档（R225）。
+// 命中降级为提醒而不是错误。换代后上一代规格正是这种文档。
 {
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   for (const name of spec.config.facts?.historyDocs ?? []) {
@@ -220,8 +220,8 @@ HISTORY_DOC = cfg.historyDocRe
   }
 }
 
-// 「_vN.md 是归档副本」这条跳过规则会把「按版本命名的现行文档」一起跳过——本仓的 20_规格定义_v3.md
-// 正是 V3 的现行规格，不是副本，于是它整份没进扫描（R225 才发现：附录 B 一直没被事实对账覆盖）。
+// 「_vN.md 是归档副本」这条跳过规则会把「按版本命名的现行文档」一起跳过——若现行规格恰好按版本号命名，
+// 它不是副本，于是整份没进扫描（一整章长期没被事实对账覆盖，就是这么漏掉的）。
 // 凡在配置 docs.* 里点名的文档一律纳入扫描：声明为权威的，不许被文件名规则悄悄跳过。
 {
   const declaredDocs = new Set(Object.values(cfg.docs).map((v) => basename(String(v))))
@@ -330,7 +330,7 @@ const cellsOf = (line) => {
   return out
 }
 
-/** 当前正在扫的文档用哪一代口径：base 打底，byDoc 命中的覆盖（R225） */
+/** 当前正在扫的文档用哪一代口径：base 打底，byDoc 命中的覆盖 */
 let ACTIVE_ENTITIES = entities
 const entitiesFor = (file) => {
   const base = basename(file)
@@ -367,7 +367,7 @@ const nearestWithin = (hits, pos, maxDist) => {
   return best ? best.h.entity : null
 }
 
-// 「64KB ITCM + 128KB DTCM」这种并列写法里，尺寸属于紧跟其后的那个实体。
+// 「64KB 区 A + 128KB 区 B」这种并列写法里，尺寸属于紧跟其后的那个实体。
 // 后随距离 ≤4 时优先按后随判，否则退回前邻最近。
 const entityFor = (hits, pos, maxDist, afterMax = 4) => {
   let best = null
@@ -394,7 +394,7 @@ const suggestions = new Map()
 const TOKEN_RE = /(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,15})(?![A-Za-z0-9_])/g // 通用大写标识符，不依赖事实表
 
 for (const file of files) {
-  ACTIVE_ENTITIES = entitiesFor(file) // 同一实体在不同代文档里口径不同（byDoc，R225）
+  ACTIVE_ENTITIES = entitiesFor(file) // 同一实体在不同代文档里口径不同（byDoc）
   const lines = readFileSync(file, 'utf8').split(/\r?\n/)
   lines.forEach((line, i) => {
     const n = i + 1
@@ -450,8 +450,8 @@ for (const file of files) {
         const capWho = capOwner.get(got)
         const capHit = own.length === 1 ? entityFor(own, m.index, 3) : null
         const isSubSize = Boolean(capHit && capHit.subSizes.has(got))
-        // 本代自己就登记了这个尺寸时不算「写成别人的容量」：DTCM 在芯片口径是 128/256 KB，
-        // 在 FPGA 平台口径是 256 KB（与 SRAM 的 256 KB 撞值），此时按 capacities 归属报错纯属噪声。
+        // 本代自己就登记了这个尺寸时不算「写成别人的容量」：同一块内存在芯片口径与平台口径取值不同，
+        // 两者撞值时会互相误判成「写成别人的容量」，此时按 capacities 归属报错纯属噪声。
         const isOwnSize = Boolean(capHit && capHit.sizes.has(got))
         if (capWho && capHit && !capWho.includes(capHit.name) && !isSubSize && !isOwnSize) {
           add(
@@ -1016,7 +1016,7 @@ if (NUM_FAMILIES.length > 0) {
       if (!first) continue
       const fam = NUM_FAMILIES.find((f) => f.re.test(first) && !(f.exclude ?? []).includes(first))
       if (!fam) continue
-      // owners 可以带目录（文档按「是什么」分进 SAFETY/、SECURITY/ 之后就是这种写法），
+      // owners 可以带目录（文档按「是什么」分进子目录之后就是这种写法），
       // 认家一律按文件名比，否则所有定义行都会被判成「写在了别处」。
       if (fam.owners.some((o) => basename(String(o)) === name)) {
         numStats.rows += 1
@@ -1046,13 +1046,13 @@ if (NUM_FAMILIES.length > 0) {
   }
 }
 
-// ---------- FX-08 模块名不带旧分组号：V3 模块清单的「模块」列只写名字 ----------
-// 判据来自 R225，R242 扩到 109：A1…F1 是 V2 模拟分组（A 采样转换／B 前端／C 比较器／D 基准与电源／
-// E 时钟／F 传感）的内部序号。挪进 V3 后与附录 A.3 的封装路线（A1 8×8 QFN-72 / A2 9×9 QFN-76）、
+// ---------- FX-08 模块名不带旧分组号：模块清单的「模块」列只写名字 ----------
+// 判据：模块清单里行首编号匹配 audit.moduleRowId 的那些行，「模块」列只许写名字——「字母+数字」前缀
+// 是上一代的内部分组序号，挪进本代后会与封装路线之类的编号（A1/A2、B1/B2/B3）撞名，读者分不清。
 // A.4 的档位（B1/B2/B3）撞成同名不同义；而模块自己的号已经写在编号列。
-// R242 起 109 附录 A 也删掉了这些前缀（用户 m07398）：一份表去掉、另一份留着，下一轮抄错就回来了，
-// 所以两类模块清单（V3-nn 与 M-nn）都查。M-35／M-72 的删号由 module_check.py 的 GAPS 管，与本规则无关。
-const FX08_ID = /^(?:V3|M)-\d+$/
+// 一份清单去掉、另一份留着，下一轮抄错就回来了，所以每一类编号前缀都要查；
+// 删号（编号留缺不重排）由清单检查脚本的缺号表管，与本规则无关。
+const FX08_ID = cfg.moduleRowId
 const FX08_PREFIX = /^(?![AR]0\s)[A-F]\d\s/
 const fx08 = { rows: 0, bad: 0 }
 for (const file of files) {
@@ -1087,9 +1087,9 @@ for (const file of files) {
 }
 
 // ---------- FX-10 对象属性正本：同一事实只写一次 ----------
-// 一个数字在不同语义下可以合法地不同：DTCM 的「配置容量」是硬件能力（受 2 的幂约束）、
+// 一个数字在不同语义下可以合法地不同：「配置容量」是硬件能力（受 2 的幂约束）、
 // 「物理划分」是实现粒度（4×64 KB）、「链接用量」是软件选择。把三者写成「≤ 配置」这种
-// 宽松规则，就会有 R291 那种事：链接写 192 KB、配置写 256 KB，检查报「错误 0 处」。
+// 宽松规则，就会有那种事：链接写 384 KB、配置写 512 KB，检查报「错误 0 处」。
 // 规则要按「应该是什么」写，不是按「现在是什么」写——所以正本表里每行都要有值，
 // 相等关系要显式写成 eq:<另一属性>，不相等就得写明余量与理由。
 const FX10_OBJECTS = facts.objects ?? {}
@@ -1115,11 +1115,11 @@ const fx10HasVal = (text, want) => {
   }
   return String(text).includes(String(want))
 }
-// 「192 KB 不合法」这种句子是在解释为什么错，不是重抄错误值——禁值规则必须放行它，
+// 「384 KB 不合法」这种句子是在解释为什么错，不是重抄错误值——禁值规则必须放行它，
 // 否则文档里越把道理讲清楚，检查越红。判据：同一行出现否定词即视为解释。
 const FX10_NEG = /不合法|非法|不是|不得|不能|禁止|不允许|不支持|作废|废弃|已被|退回|而非|不得再/
 const fx10File = (name) => {
-  // doc 可带子目录（如 FPGA/113_xxx.md）：先按相对路径尾部匹配，再退回按文件名匹配
+  // doc 可带子目录（如 platform/xxx.md）：先按相对路径尾部匹配，再退回按文件名匹配
   const norm = String(name).replace(/\\/g, '/')
   return (
     files.find((f) => f.replace(/\\/g, '/').endsWith('/' + norm)) ?? files.find((f) => basename(f) === basename(norm))

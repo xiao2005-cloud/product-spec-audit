@@ -34,7 +34,7 @@
         "128KB"
       ],
       "forbidScales": [
-        "1MB"
+        "2MB"
       ],
       "source": "20_规格定义.md §二 示例实体 B 行"
     }
@@ -48,17 +48,17 @@
       "doc": "20_规格定义.md",
       "section": "容量正本表",
       "forbid": [
-        "192KB"
+        "384KB"
       ],
       "attrs": {
         "capacity": {
           "label": "配置容量",
-          "value": "256KB",
+          "value": "512KB",
           "rule": "pow2"
         },
         "link": {
           "label": "链接用量",
-          "value": "256KB",
+          "value": "512KB",
           "rule": "eq:capacity"
         }
       }
@@ -89,7 +89,7 @@
         "re": "X-\\d{2}",
         "owners": [
           "20_规格定义.md",
-          "103_需求追溯矩阵.md"
+          "需求追溯矩阵.md"
         ]
       },
       {

@@ -70,7 +70,7 @@ Supersampling is uniformly `S = 2`: every coordinate, line width and font size i
 header(d, "Main controller → coprocessor core → storage domain data path", "Subtitle: the question this figure answers is 'why the critical loop is not computed in the main controller'")
 box(d, 48, 132, 440, 104, "Main controller", "Scheduling and comms, 200 MHz, area 1.8 mm²", "blue")
 box(d, 640, 132, 440, 104, "Coprocessor core", "Fixed-function acceleration, latency 4.2 µs, no firmware dependency", "green")
-box(d, 1232, 132, 440, 104, "Storage domain", "Shared SRAM 256 KB, dual port, write arbitration required", "purple")
+box(d, 1232, 132, 440, 104, "Storage domain", "Shared SRAM, dual port, write arbitration required", "purple")
 arrow(d, 492, 184, 636, 184)
 box(d, 48, 252, 1624, 96, "Three hard conclusions from this figure", "① …\n② …\n③ …", "amber", maxw=1560)
 footer(d, "spec doc §3.2 (R12)", "latency = queue + compute + write-back", "V-1")
@@ -93,7 +93,7 @@ When an old figure still uses V1 (the `#2f5fd0` family), **keep the whole figure
 3. **Missing overflow assertion**: someone copies the loop that draws blocks but deletes `assert bottom <= H`, so the last block is drawn silently off-canvas and half of it is cropped with nobody noticing (`assert` is the only thing that raises its hand). → Keep both assertions the skeleton ships; do not comment them out to make the script "pass".
 4. **Rebuilding the font object every time**: calling `ImageFont.truetype(...)` inside the loop makes a few dozen blocks an order of magnitude slower. → Always go through the `f()` / `f_bold()` cache.
 5. **Relative paths**: the output is written as `"xxx.png"`, so running from another directory writes silently somewhere else (3 scripts in the history did exactly this). → `Path(__file__).with_suffix(".png")` or an absolute path.
-6. **Figure numbers disagreeing with the spec table**: the figure hard-codes `256 KB`, the table is later changed to `192 KB`, and nobody updates the figure. → Any number you can take from the spec table should not be written a second time in the figure; if a literal is unavoidable it must appear together with the footer's data-source reference (`§x（R#）`), and the figure must go on the change-propagation checklist whenever the table changes.
+6. **Figure numbers disagreeing with the spec table**: the figure hard-codes a capacity figure, the table is later changed, and nobody updates the figure. → Any number you can take from the spec table should not be written a second time in the figure; if a literal is unavoidable it must appear together with the footer's data-source reference (`§x（R#）`), and the figure must go on the change-propagation checklist whenever the table changes.
 
 ## Coupling with the document
 

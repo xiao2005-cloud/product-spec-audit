@@ -57,6 +57,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
 import { compile, describeConfig, exitCodeFor, loadSpecConfig, setConfigLang, takeOption } from '../../../lib/spec-config.mjs'
 import { makeT, resolveLang, takeLang } from '../../../lib/i18n.mjs'
+import { splitCellsRaw } from '../../../lib/table.mjs'
 
 const usage = () =>
   [
@@ -182,11 +183,8 @@ const DOC_ANCHOR_RE = /`[^`]+`/
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const splitRow = (line) =>
-  line
-    .trim()
-    .replace(/^\|+/, '')
-    .replace(/\|+$/, '')
-    .split('|')
+  splitCellsRaw(line)
+    .filter((cell) => cell.trim() !== '')
     .map((c) => c.trim())
 const backticked = (cell) => [...String(cell).matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())
 const isNone = (cell) => String(cell ?? '').trim().startsWith(NONE_PREFIX)

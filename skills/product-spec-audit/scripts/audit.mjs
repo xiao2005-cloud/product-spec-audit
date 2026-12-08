@@ -17,9 +17,10 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { compile, DEFAULTS, describeConfig, exitCodeFor, FAIL_LEVELS, loadSpecConfig, SECTION_GROUPS, sectionGroupRe, setConfigLang, takeOption } from '../../../lib/spec-config.mjs'
 import { makeT, resolveLang, takeLang } from '../../../lib/i18n.mjs'
+import { splitCells, splitCellsRaw } from '../../../lib/table.mjs'
 
 let argv
 let configArg
@@ -179,7 +180,7 @@ try {
   // 配置按「最近的祖先目录」找。原来只往上找两级：文档放在子目录里（PSIRT 记录库、
   // 代码工程 README 下面还有一层）时，配置根本没被读进来，那份文档就静默退回默认词表——
   // 于是同一份文档在根目录跑和在子目录跑，判据不一样，而输出只说「本目录没有 _spec-config.json」，
-  // 看不出是「找得不够深」。向上走到盘根为止，最近的配置生效（子项目自带配置时仍然是它自己说了算）。（R308）
+  // 看不出是「找得不够深」。向上走到盘根为止，最近的配置生效（子项目自带配置时仍然是它自己说了算）。
   const configRoots = (() => {
     const out = []
     let d = dirname(targetPath)
@@ -221,21 +222,30 @@ let typeSkipped = []
 
 // CFG-04 用：本脚本能报出的规则号全集。新增规则时要把号加进这里，否则 profile 的 skip 里写它会被告知
 // 「不是已知规则号」——这正好也提醒：跳过一条不存在的规则，等于什么都没跳。
+// 这份清单必须等于「实际能 add/pass 出来的号」：漏一个，那个号就既跳不掉（profile 与 --skip 都不认），
+// 又会被 CFG-04 报成未知号。`scripts/check-docs.mjs` 现在会机械核对这两者相等。
 const KNOWN_RULES = new Set([
   'FM-01','FM-02','FM-03',
-  'SC-01','SC-02','SC-03','SC-04','SC-05','SC-06','SC-07','SC-08',
-  'AT-00','AT-01','AT-01a',
+  'SC-00','SC-01','SC-02','SC-03','SC-04','SC-05','SC-06','SC-07','SC-08',
+  'AT-00','AT-01','AT-01a','AT-01b','AT-02',
   'AR-00','AR-01','AR-02','AR-03','AR-04',
   'DU-01',
+  'PL-01',
   'CF-00','CF-01','CF-02','CF-03','CF-04','CF-05',
   'PN-00','PN-01','PN-02',
-  'OP-01','OP-02','OP-03','OP-03a','OP-04',
+  'OP-01','OP-02','OP-02b','OP-02c','OP-02d','OP-03','OP-03a','OP-04',
   'RV-01',
+  'RV-02',
+  'RV-02a',
   'FS-01','FS-02',
   'RS-01','RS-02','RS-03',
   'RP-01','RP-02',
   'WC-01',
   'CH-01','CH-02',
+  'CFG-00','CFG-01','CFG-02','CFG-03','CFG-04',
+  'RG-00','RG-01','RG-02','RG-03','RG-04','RG-05','RG-06','RG-07','RG-08',
+  'NUM-01','NUM-02','IDREF-01','REF-01','PAIR-01',
+  'AL-01',
 ])
 
 let raw
@@ -354,7 +364,7 @@ if (!spec.sourcePath) {
   if (PROFILES.length === 0 && SPEC_DOCS.length === 0) {
     pass('CFG-04', t('未配 audit.profiles / audit.specDocs（全规则照跑、文档类型按内容推断）', 'no audit.profiles / audit.specDocs configured (every rule runs, document type inferred from content)'))
   } else {
-    // 前缀对的是「文件名开头」，而文档会按分层放子目录（SAFETY/、SECURITY/…）。
+    // 前缀对的是「文件名开头」，而文档会按分层放子目录（safety/、security/…）。
     // 只读顶层目录时，凡是搬进子目录的文档都配不上，报出一串「前缀写错」的假警告——
     // 真错（比如把 85_ 写成 58_）就淹在里面了。所以这里递归收集所有 .md 的 basename。
     const mdFiles = (() => {
@@ -484,7 +494,7 @@ lines.forEach((line, i) => {
 const parseCells = (line) => {
   const t = line.trim()
   if (!t.startsWith('|')) return null
-  const parts = t.split('|')
+  const parts = splitCellsRaw(t)
   parts.shift()
   if (parts.length > 0 && parts[parts.length - 1].trim() === '') parts.pop()
   return parts.map((s) => s.trim())
@@ -568,7 +578,7 @@ if (fmEnd === -1) {
   }
 }
 
-// 文档自述类型 → 按类型跳过（R308）。未登记的 type 要报出来：否则写错一个字，
+// 文档自述类型 → 按类型跳过。未登记的 type 要报出来：否则写错一个字，
 // 这份文档就悄悄退回「按规格表检查」，下次跑还是一堆结构类告警，谁也不知道为什么。
 if (fmEnd !== -1) {
   const fmType = /^type\s*:\s*(\S+)\s*$/m.exec(lines.slice(1, fmEnd).join('\n'))
@@ -590,7 +600,7 @@ if (fmEnd !== -1) {
       typeSkipped = [...extra]
       // 两种说法不能同时对：frontmatter 说「我不是规格表」，audit.specDocs 的前缀却说「你是」。
       // 这种冲突不会自己暴露——按 type 跳过的规则不跑了，按规格表该查的也不查了，
-      // 结果是一份谁都没认真查过的文档，而报告全绿。（R308 就是这么发现 `05_` 前缀误收 PSIRT 草稿的）
+      // 结果是一份谁都没认真查过的文档，而报告全绿。（前缀误收别的类型文档，就是这么发现的）
       // 只在「这个 type 真的豁免了规则」时才算冲突：登记一个空的类型（如 note）只是给旧字段一个
       // 名字，它并没有声明「我不是规格表」，不能和 audit.specDocs 打架。
       if (extra.length > 0 && SPEC_DOCS.some((m) => docName.startsWith(String(m)))) {
@@ -910,6 +920,7 @@ const anyRange = (text) => {
   return { min: Number(m[3]), max: Number(m[3]) }
 }
 let residualChecked = 0
+// 每条一行、带行号：豁免要能精确到行。聚合成一条的话，豁免某一行会连带压掉同表新冒出来的另一行。
 const residualFindings = []
 for (const block of blocks) {
   const totalRowLocal = block.rows.find((r) => /合计|总计/.test(r.cells[0] ?? ''))
@@ -922,36 +933,21 @@ for (const block of blocks) {
     residualChecked += 1
     const detail = row.cells.slice(1).join(' ')
     if (PHYSICAL.test(detail)) continue
-    if (!totalVal) {
-      residualFindings.push(
-        t(
-          `L${row.line} 「${label}」${value.min}–${value.max} mm²：该表无合计行可比，但也未写物理对象`,
-          `L${row.line} "${label}" ${value.min}–${value.max} mm²: this table has no total row to compare against, and no physical object is named either`,
-        ),
-      )
-      continue
-    }
-    if (value.max > totalVal.max * 0.1) {
-      residualFindings.push(
-        t(
-          `L${row.line} 「${label}」${value.min}–${value.max} mm²，占该表合计 ${totalVal.max} mm² 的 ${Math.round((value.max / totalVal.max) * 100)}%`,
-          `L${row.line} "${label}" ${value.min}–${value.max} mm², i.e. ${Math.round((value.max / totalVal.max) * 100)}% of the table's ${totalVal.max} mm² total`,
-        ),
-      )
-    }
+    // 该表有合计行时，占比 ≤10% 的残余可以留（跑冒滴漏），超过就是「没算清」而不是「余量」
+    if (totalVal && value.max <= totalVal.max * 0.1) continue
+    const share = totalVal ? `，占该表合计 ${totalVal.max} mm² 的 ${Math.round((value.max / totalVal.max) * 100)}%` : ''
+    const shareEn = totalVal ? `, i.e. ${Math.round((value.max / totalVal.max) * 100)}% of the table's ${totalVal.max} mm² total` : ''
+    residualFindings.push({
+      line: row.line,
+      msg: t(
+        `「${label}」${value.min}–${value.max} mm²${share}：余量项必须能指认实体（如「IO 环 × 引脚数 2.1–2.9」）——只要表里有一行叫「余量/未分解」，「合计 = 分项之和」就永远是同义反复`,
+        `"${label}" ${value.min}–${value.max} mm²${shareEn}: a residual row must point at something real (e.g. "IO ring × pin count 2.1–2.9") — as long as one row is called "residual / undecomposed", "total = sum of items" is a tautology`,
+      ),
+    })
   }
 }
-if (residualFindings.length > 0) {
-  add(
-    'warn',
-    'AR-04',
-    0,
-    t(
-      `余量项没有写出物理对象（${residualFindings.length} 处）：${residualFindings.slice(0, 5).join(t('；', '; '))}。余量项必须能指认实体（如「IO 环 × 引脚数 2.1–2.9」）——只要表里有一行叫「余量/未分解」，审计的「合计=分项之和」就永远是同义反复（R88 的真实失效：一行「未分解 2.5–2.85」藏了 12 轮）`,
-      `residual rows name no physical object (${residualFindings.length} of them): ${residualFindings.slice(0, 5).join('; ')}. A residual row must point at something real (e.g. "IO ring × pin count 2.1–2.9"): as long as one row is called "residual / undecomposed", the "total = sum of items" check is a tautology (the real R88 failure: a single "undecomposed 2.5–2.85" row hid for 12 rounds)`,
-    ),
-  )
-} else if (residualChecked > 0) {
+for (const r of residualFindings) add('warn', 'AR-04', r.line, r.msg)
+if (residualFindings.length === 0 && residualChecked > 0) {
   pass('AR-04', t(`余量项均已写出物理对象（${residualChecked} 处）`, `every residual row names a physical object (${residualChecked} of them)`))
 }
 
@@ -992,6 +988,372 @@ for (const block of blocks) {
 }
 if (duplicateCount === 0) pass('DU-01', t('各表无重复行', 'no duplicate rows within any table'))
 
+// ---------------------------------------------------------------- RG 寄存器结构
+// 单模块规格是唯一「表本身就是契约」的文档：偏移表决定地址，位域表决定每一位叫什么。
+// 这两张表一旦错位，写出来的东西在纸面上完全通顺、在硅上完全不成立——
+// 真实案例：把 ADDR[31:0] 与 LEN[47:32] 写进同一个 32 位偏移（48 位塞一个槽），
+// 以及正文三处引用 `IBI_OVR` 而位域表里根本没有这一位。这两类都没有任何规则管过。
+//
+// 只在「文档自己说它是模块规格」的 type 上跑：别的文档正文里到处是 `E_TAMPER`、`SEC-04-01`
+// 这类形状相同的标识符，对它们跑等于制造假警报。类型名在 audit.registerTypes 里配。
+
+const REGISTER_TYPES = new Set(cfg.auditRegisterTypes ?? [])
+const rgEnabled = docType !== null && REGISTER_TYPES.has(docType)
+const colIndex = (block, re) => block.header.findIndex((h) => re.test(h.replace(/[*`]/g, '')))
+
+// 偏移表：首列是偏移（`0x014`），另有一列叫「名称／寄存器」。
+const offsetTable = blocks
+  .filter((b) => b.rows.length > 0)
+  .map((b) => ({ b, off: colIndex(b, /偏移|地址|Offset|Addr/i), name: colIndex(b, /名称|寄存器|Name|Register/i), use: colIndex(b, /用途|描述|说明|Description|功能/i) }))
+  .find((x) => x.off >= 0 && x.name >= 0)
+
+// 位域表：列里有「寄存器」「位」「字段」三样。
+const bitTable = blocks
+  .filter((b) => b.rows.length > 0)
+  .map((b) => ({ b, reg: colIndex(b, /寄存器|Register/i), bit: colIndex(b, /^位$|^Bit/i), field: colIndex(b, /字段|位域|Field/i) }))
+  .find((x) => x.reg >= 0 && x.bit >= 0 && x.field >= 0)
+
+if (!rgEnabled && (offsetTable || bitTable)) {
+  add(
+    'info',
+    'RG-00',
+    0,
+    t(
+      `本文档有寄存器表，但 type${docType ? `「${docType}」` : '（未写）'} 不在 audit.registerTypes（${[...REGISTER_TYPES].join('、') || '空'}）里：寄存器类规则 RG-01…06 本轮没跑。这是「没查」，不是「查过通过」。`,
+      `this document has register tables, but its type${docType ? ` "${docType}"` : ' (unset)'} is not in audit.registerTypes (${[...REGISTER_TYPES].join(', ') || 'empty'}): register rules RG-01…06 did not run this round. That means "not checked", not "checked and passed".`,
+    ),
+  )
+}
+
+if (rgEnabled && offsetTable) {
+  const strip = (s) => s.replace(/[*`]/g, '').trim()
+  const regRows = offsetTable.b.rows.map((row) => ({
+    line: row.line,
+    off: strip(row.cells[offsetTable.off] ?? ''),
+    name: strip(row.cells[offsetTable.name] ?? ''),
+    desc: strip(row.cells[offsetTable.use] ?? ''),
+  }))
+  const definedRegs = new Set(regRows.map((r) => r.name.toUpperCase()).filter(Boolean))
+
+  // RG-03：偏移重复 / 不对齐。区间写法（`0x040–0x07F` 配 `FILTER0–15`）按「占一段」处理，
+  // 不参与重复判定——那类表本来就是一段一行。
+  const seenOffsets = new Map()
+  let dupOffsets = 0
+  let unaligned = 0
+  for (const r of regRows) {
+    const range = /(0x[0-9a-f]+)\s*[–—-]\s*(0x[0-9a-f]+)/i.exec(r.off)
+    const single = range ? null : /^(0x[0-9a-f]+)$/i.exec(r.off)
+    if (!range && !single) continue
+    const val = Number.parseInt((range ? range[1] : single[1]), 16)
+    if (seenOffsets.has(val)) {
+      dupOffsets += 1
+      add(
+        'error',
+        'RG-03',
+        r.line,
+        t(
+          `偏移 ${r.off} 与 L${seenOffsets.get(val)} 重复：一个偏移只能是一个寄存器，两个名字落在同一地址必有一个是错的`,
+          `offset ${r.off} repeats L${seenOffsets.get(val)}: one offset holds one register; if two names share an address, one of them is wrong`,
+        ),
+      )
+    } else {
+      seenOffsets.set(val, r.line)
+    }
+    if (!range && val % 4 !== 0) {
+      unaligned += 1
+      add(
+        'warn',
+        'RG-03',
+        r.line,
+        t(
+          `偏移 ${r.off} 不是 4 字节对齐：32 位总线上非对齐地址要么被拆成两次访问，要么在桥里被拒`,
+          `offset ${r.off} is not 4-byte aligned: on a 32-bit bus an unaligned address is either split into two accesses or rejected by the bridge`,
+        ),
+      )
+    }
+  }
+  if (dupOffsets === 0 && unaligned === 0) pass('RG-03', t('偏移表无重复、均 4 字节对齐', 'offset table has no duplicates and every offset is 4-byte aligned'))
+
+  // RG-01 / RG-02 / RG-04：逐行看位域。位号一律按 `[hi:lo]` 或 `[n]` 解析。
+  if (bitTable) {
+    const fields = new Map() // reg → { name → [lo,hi] }
+    let widthErr = 0
+    let overlap = 0
+    let dangling = 0
+    for (const row of bitTable.b.rows) {
+      const reg = strip(row.cells[bitTable.reg] ?? '')
+      const bitCell = strip(row.cells[bitTable.bit] ?? '')
+      const fname = strip(row.cells[bitTable.field] ?? '')
+      if (!reg || !bitCell) continue
+      const m = /^\[\s*(\d+)\s*(?::\s*(\d+)\s*)?\]$/.exec(bitCell)
+      if (!m) continue
+      const hi = Number(m[1])
+      const lo = m[2] === undefined ? hi : Number(m[2])
+      if (hi > 31 || lo > 31 || hi < lo) {
+        widthErr += 1
+        add(
+          'error',
+          'RG-01',
+          row.line,
+          t(
+            `${reg}${bitCell} 不是一个 32 位字里的位段（最高位 ${hi}）：≥33 位要拆成两个偏移，并写明「哪一次写才算启动」以及半写时硬件怎么办`,
+            `${reg}${bitCell} is not a bit range inside one 32-bit word (top bit ${hi}): anything ≥33 bits must be split into two offsets, stating which write starts it and what the hardware does on a half write`,
+          ),
+        )
+        continue
+      }
+      const key = reg.toUpperCase()
+      if (!definedRegs.has(key)) {
+        dangling += 1
+        add(
+          'warn',
+          'RG-04',
+          row.line,
+          t(
+            `位域表里的寄存器「${reg}」在偏移表里没有定义：要么偏移表漏了一行，要么这一行的寄存器名写错`,
+            `register "${reg}" in the bit-field table has no row in the offset table: either the offset table is missing a row or this register name is wrong`,
+          ),
+        )
+      }
+      if (!fields.has(key)) fields.set(key, [])
+      const arr = fields.get(key)
+      const clash = arr.find((f) => !(hi < f.lo || lo > f.hi))
+      if (clash) {
+        overlap += 1
+        add(
+          'error',
+          'RG-02',
+          row.line,
+          t(
+            `${reg}${bitCell} 与 L${clash.line} 的 ${clash.name}${clash.range} 重叠：同一位被两个字段占用，读回值的含义取决于谁最后写`,
+            `${reg}${bitCell} overlaps ${clash.name}${clash.range} at L${clash.line}: one bit owned by two fields means the read-back value depends on who wrote last`,
+          ),
+        )
+      } else {
+        arr.push({ name: fname, lo, hi, line: row.line, range: bitCell })
+      }
+    }
+    if (widthErr === 0) pass('RG-01', t('所有位域都落在 32 位内', 'every bit range sits inside one 32-bit word'))
+    if (overlap === 0) pass('RG-02', t('同址位域互不重叠', 'no two fields share bits within a register'))
+
+    // RG-06：整字寄存器提示——没有位域明细不一定是错（`DATA`／`RESULT` 就是整字），
+    // 但一列里混着「有位域」与「无位域」时，人容易以为后者漏写了。
+    // 用途列标了「整字：」或「位图：」的，是作者已经声明过类别，不再提示。
+    const tagged = new Set(
+      regRows
+        .filter((r) => /^\s*(整字|位图)\s*[:：]/.test(r.desc ?? ''))
+        .map((r) => r.name.toUpperCase()),
+    )
+    const wholeWord = [...definedRegs].filter((r) => !fields.has(r) && !tagged.has(r))
+    if (wholeWord.length > 0) {
+      add(
+        'info',
+        'RG-06',
+        0,
+        t(
+          `整字寄存器（无位域明细）：${wholeWord.join('、')}。若其中有该拆位的寄存器，位域表漏了；若确实是整字数据口，这行可忽略`,
+          `whole-word registers (no bit fields listed): ${wholeWord.join(', ')}. If any of them should have fields, the bit-field table is missing them; if they really are whole-word data ports, ignore this line`,
+        ),
+      )
+    }
+
+    // RG-05：正文引用了位域名，位域表里没有定义。这是「引用与定义不闭环」——
+    // 判据、错误表、状态机里都在用这个名字，唯独没有一句说它是第几位。
+    // 只认「带下划线的大写标识符」，且要求它挂在某个已定义寄存器名下（`IBI_OVR` 挂在 `IBI`）
+    // 或同一行里出现别的已定义寄存器名：别的文档里到处是形状相同的枚举名，收宽了全是假警报。
+    const definedFields = new Set()
+    for (const list of fields.values()) for (const f of list) definedFields.add(f.name.toUpperCase())
+    // 参考实现对照那一节里的名字是别人的（`PERIOD_S`、`TX_L`、`TIMEOUT_SEL`…），
+    // 那些名字在本块没有位号是正常的——它们从来不属于本块。按标题划出这一节跳过。
+    const sectionOf = new Array(lines.length + 1).fill('')
+    {
+      let cur = ''
+      const byLine = new Map(headings.map((h) => [h.line, h.text]))
+      for (let i = 1; i <= lines.length; i++) {
+        if (byLine.has(i)) cur = byLine.get(i)
+        sectionOf[i] = cur
+      }
+    }
+    const REFERENCE_SECTION = /参考|对照|Reference/i
+    const suspicious = new Map()
+    lines.forEach((line, i) => {
+      if (!line.includes('`')) return
+      if (REFERENCE_SECTION.test(sectionOf[i + 1] ?? '')) return
+      for (const m of line.matchAll(/`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)`/g)) {
+        const token = m[1]
+        if (definedFields.has(token) || definedRegs.has(token)) continue
+        // 只认「挂在已定义寄存器名下」的形状：`IBI_OVR` 挂在 `IBI` 上。
+        // 收宽到「同一行出现过别的寄存器名」时，`EN_KEY`（口令值）、`FX-06`（规则号）这类
+        // 都会被卷进来——宁可漏，不可让一条规则变成噪声源。
+        const prefixed = [...definedRegs].some((r) => r.length >= 3 && token.startsWith(`${r}_`))
+        if (!prefixed) continue
+        if (!suspicious.has(token)) suspicious.set(token, [])
+        suspicious.get(token).push(i + 1)
+      }
+    })
+    if (suspicious.size === 0) {
+      pass('RG-05', t('正文引用的位域名都在位域表里有定义', 'every field name cited in the prose is defined in the bit-field table'))
+    } else {
+      for (const [token, at] of suspicious) {
+        add(
+          'warn',
+          'RG-05',
+          at[0],
+          t(
+            `正文引用了「${token}」（L${at.join('、L')}），但位域表里没有这个名字：要么补一行位域给它编号，要么把正文改成已有的名字`,
+            `the prose cites "${token}" (L${at.join(', L')}) but the bit-field table has no such name: either add a bit-field row giving it a bit number, or change the prose to an existing name`,
+          ),
+        )
+      }
+    }
+
+    // RG-07：位域表要交代这个 32 位字里每一位的去向。
+    // 未列出的位若真是「保留」，文档必须明说（读回 0、写忽略）——否则软件读到什么、写进去会怎样，
+    // 实现与驱动两边各有各的假设。夹在字段中间的空洞比尾部更危险：那正是「本该有位号却掉了」的样子。
+    {
+      const reservedRe = /保留位|预留位|reserved/i
+      const lastRow = bitTable.b.rows.at(-1).line
+      const tail = []
+      for (let i = lastRow; i < lines.length; i++) {
+        if (/^##\s/.test(lines[i])) break
+        tail.push(lines[i])
+      }
+      const reservedText = tail.join('\n')
+      const hasStatement = reservedRe.test(reservedText)
+      const span = (bits) => {
+        const out = []
+        for (const b of bits) {
+          if (out.length > 0 && out.at(-1)[1] === b - 1) out.at(-1)[1] = b
+          else out.push([b, b])
+        }
+        return out.map(([a, b]) => (a === b ? `[${a}]` : `[${b}:${a}]`)).join('、')
+      }
+      const interiorGaps = []
+      const named = []
+      const unnamed = []
+      for (const [reg, arr] of fields) {
+        const covered = new Set()
+        for (const f of arr) for (let b = f.lo; b <= f.hi; b++) covered.add(b)
+        const top = Math.max(...arr.map((f) => f.hi))
+        const gaps = []
+        for (let b = 0; b < top; b++) if (!covered.has(b)) gaps.push(b)
+        if (gaps.length === 0) continue
+        interiorGaps.push(`${reg}${span(gaps)}`)
+        if (new RegExp(`${reg}\\s*\\[`).test(reservedText)) named.push(reg)
+        else unnamed.push(`${reg}${span(gaps)}`)
+      }
+      if (interiorGaps.length > 0 && !hasStatement) {
+        add(
+          'error',
+          'RG-07',
+          0,
+          t(
+            `位域表有未列出的位夹在字段中间（${interiorGaps.join('、')}），而本文没有一句说明这些位是保留位还是漏写的字段：软件读到什么、写进去会怎样，实现与驱动两边各有各的假设。补一句「未列出的位为保留位，读 0、写忽略」，并把中间的空洞点名`,
+            `the bit-field table leaves bits unlisted between fields (${interiorGaps.join(', ')}) and the document never says whether they are reserved or a missing field: implementation and driver will each invent their own answer. Add "unlisted bits are reserved: read 0, write ignored" and name the interior holes`,
+          ),
+        )
+      } else if (unnamed.length > 0) {
+        add(
+          'warn',
+          'RG-07',
+          0,
+          t(
+            `有「保留位」声明，但没点名这些寄存器的中间空洞：${unnamed.join('、')}。读者分不清是保留还是漏写，位号就该逐个写出来`,
+            `there is a reserved-bit statement, but it does not name these registers' interior holes: ${unnamed.join(', ')}. A reader cannot tell reserved from missing — write the bit numbers out`,
+          ),
+        )
+      } else if (interiorGaps.length > 0) {
+        pass('RG-07', t(`中间空洞已点名（${interiorGaps.join('、')}）并声明为保留位`, `interior holes are named (${interiorGaps.join(', ')}) and declared reserved`))
+      } else {
+        pass('RG-07', t('位域表在每个寄存器的最高位以下没有空洞', 'no register has a hole below its top bit'))
+      }
+    }
+
+    // RG-08：复位值必须与逐位描述对得上。
+    // 寄存器表给一个字，位域表逐位说含义——两处都能表达「缺省是几」，一旦不一致，
+    // 软件按表写、验证按描述写，两边在复位那一刻就分叉。真实发生过：SPI 的 `CTL0` 表里写
+    // `0x0000_0000`，而 `[16] RXEN` 的描述写「缺省 1」——接收默认到底是开还是关，没人说得准。
+    {
+      const resetCol = colIndex(offsetTable.b, /复位|Reset/i)
+      const meaningCol = colIndex(bitTable.b, /含义|说明|描述|Meaning|Description/i)
+      if (resetCol >= 0 && meaningCol >= 0) {
+        const resetOf = new Map()
+        for (const row of offsetTable.b.rows) {
+          const nm = strip(row.cells[offsetTable.name] ?? '').toUpperCase()
+          const cell = strip(row.cells[resetCol] ?? '')
+          const hex = /0x([0-9A-Fa-f_]+)/.exec(cell)
+          if (!nm || !hex) continue
+          resetOf.set(nm, { val: Number.parseInt(hex[1].replace(/_/g, ''), 16), line: row.line })
+        }
+        const covered = new Map()
+        let mismatch = 0
+        for (const row of bitTable.b.rows) {
+          const reg = strip(row.cells[bitTable.reg] ?? '').toUpperCase()
+          const bitCell = strip(row.cells[bitTable.bit] ?? '')
+          const fname = strip(row.cells[bitTable.field] ?? '')
+          const desc = strip(row.cells[meaningCol] ?? '')
+          const m = /^\[\s*(\d+)\s*(?::\s*(\d+)\s*)?\]$/.exec(bitCell)
+          if (!m || !resetOf.has(reg)) continue
+          const hi = Number(m[1])
+          const lo = m[2] === undefined ? hi : Number(m[2])
+          if (!covered.has(reg)) covered.set(reg, new Set())
+          for (let b = lo; b <= hi; b++) covered.get(reg).add(b)
+          const val = resetOf.get(reg).val
+          let ones = 0
+          let zeros = 0
+          for (let b = lo; b <= hi; b++) ((val >>> b) & 1) === 1 ? ones++ : zeros++
+          const saysOne = /缺省\s*(?:为)?\s*1|默认\s*(?:为)?\s*1|复位(?:值|后)?\s*(?:为)?\s*1|缺省使能|reset\s*(?:value\s*)?(?:is\s*)?1/i.test(desc)
+          const saysZero = /缺省\s*(?:为)?\s*0|默认\s*(?:为)?\s*0|复位(?:值|后)?\s*(?:为)?\s*0|reset\s*(?:value\s*)?(?:is\s*)?0/i.test(desc)
+          if (saysOne && ones !== hi - lo + 1) {
+            mismatch += 1
+            add(
+              'error',
+              'RG-08',
+              row.line,
+              t(
+                `${reg} 的复位值是 \`0x${val.toString(16).toUpperCase()}\`，但 ${fname}${bitCell} 的描述写着「缺省 1」：两处都在表达默认值，软件按表写、验证按描述写，在复位那一刻就分叉。改表或改描述，选定一个`,
+                `${reg} resets to \`0x${val.toString(16).toUpperCase()}\` but ${fname}${bitCell} says "default 1": both places express a default, so software follows the table while verification follows the description and they disagree at reset. Change one — decide which`,
+              ),
+            )
+          } else if (saysZero && zeros !== hi - lo + 1) {
+            mismatch += 1
+            add(
+              'warn',
+              'RG-08',
+              row.line,
+              t(
+                `${reg} 的复位值是 \`0x${val.toString(16).toUpperCase()}\`，而 ${fname}${bitCell} 的描述写着「缺省 0」：确认表里那个 1 是不是漏改`,
+                `${reg} resets to \`0x${val.toString(16).toUpperCase()}\` while ${fname}${bitCell} says "default 0": check whether the 1 in the table is stale`,
+              ),
+            )
+          }
+        }
+        // 复位值为 1 的位必须有位域定义，否则「为什么这一位复位是 1」无从回答
+        for (const [reg, info] of resetOf) {
+          if (!covered.has(reg)) continue
+          const cov = covered.get(reg)
+          const orphan = []
+          for (let b = 0; b < 32; b++) if (((info.val >>> b) & 1) === 1 && !cov.has(b)) orphan.push(b)
+          if (orphan.length > 0) {
+            mismatch += 1
+            add(
+              'error',
+              'RG-08',
+              0,
+              t(
+                `${reg} 的复位值里有位为 1（bit ${orphan.join('、')}），但位域表没有定义那一位：读者无法知道复位时那个 1 代表什么`,
+                `${reg} resets with bits set (bit ${orphan.join(', ')}) that the bit-field table never defines: a reader cannot tell what that 1 means`,
+              ),
+            )
+          }
+        }
+        if (mismatch === 0) pass('RG-08', t('复位值与非零位的描述一致', 'reset values agree with the per-bit descriptions'))
+      }
+    }
+  }
+}
+
+
 // ---------------------------------------------------------------- CF 置信度
 
 // 档位不是写死的四档：登记表在配置里（confidence.marks）。项目加了第五档（如 🟡＝已实现但证据未闭环），
@@ -1029,7 +1391,7 @@ if (markerTotal === 0) {
       const hit = heads.find(({ l }) => l.toLowerCase().includes(needle))
       if (hit) return hit.i
     }
-    // 不再退回「正文里像图例的那一行」（R193）。理由不是「严格」，而是它让判据随行文风格漂移：
+    // 不再退回「正文里像图例的那一行」。理由不是「严格」，而是它让判据随行文风格漂移：
     // 一行 blockquote（`> 置信度图例：✅ = …`）能被认、散文能靠「带两档标记」被认，于是
     // 「有没有图例」取决于作者怎么写，而不是文档有没有这个结构。图例一律以标题锚定。
     return -1
@@ -1121,7 +1483,7 @@ if (markerTotal === 0) {
 
 const pinHeading = headings.find((h) => /引脚|pin|封装/.test(h.text))
 // 只有「引脚数 / 引脚预算 / 球数」这类计数列才算引脚预算表；
-// 「硬件操作（寄存器/引脚）」这种人名列只是提到引脚，不是引脚表（R108）。
+// 「硬件操作（寄存器/引脚）」这种人名列只是提到引脚，不是引脚表。
 const PIN_TABLE_COL = /引脚数|引脚预算|引脚合计|球数|pin\s*count|ball\s*count/i
 const pinTable = blocks.find((b) => b.header.some((c) => PIN_TABLE_COL.test(c)))
 const pinMentioned = /引脚|pin count|球数/i.test(raw)
@@ -1309,7 +1671,7 @@ if (!opHeading) {
     // 而不是「决定哪个数」——所以按列数校验，别套规格表的严格度。
     const isVerify = !cfg.openSectionRe.test(opHeading.text)
     const weak = isVerify
-      ? items.filter((l) => l.split('|').filter((c) => c.trim() !== '').length < 4)
+      ? items.filter((l) => splitCells(l).filter((c) => c.trim() !== '').length < 4)
       : items.filter(
           (l) =>
             !l.includes('<') &&
@@ -1380,6 +1742,59 @@ if (rvHeading) {
       'no revision log section: what changed in this version, and why, is invisible',
     ),
   )
+}
+
+// ---------------------------------------------------------------- RV-02 正文里的轮次号
+//
+// 轮次号（Rnnn）只有两种正当用法：①说明「为什么有这条规则／这处口径为什么和上一版相反」；
+// ②台账的「来源／依据」列里当证据链。写成「缺省全开（R123）」这种只标新鲜度的，属于噪音：
+// 读者不看变更史也知道「缺省全开」是他的规格，看得懂轮次号的人反而要去翻那一轮。
+// 这条规则不改文档，只把「没有解释的轮次号」列成清单，让清理有依据——
+// 直接批量删有风险：把「起因」和「新鲜度」一起删掉，下一轮就会有人好心把规则删了。
+
+const causeRe = /起因|因为|原|上一版|推翻|曾|来自|依据|见|裁决|登记|来源|改成|改为|只在/
+const rvStart = rvHeading ? rvHeading.line : Infinity
+const rvEnd = rvHeading
+  ? (headings.find((h) => h.line > rvHeading.line)?.line ?? Infinity)
+  : Infinity
+
+// 用上面算好的 fmEnd（frontmatter 结束行号，无 frontmatter 时为 -1）：正文从它之后开始
+const rrefStart = fmEnd > 0 ? fmEnd + 1 : 0
+
+const rrefCause = []
+const rrefNoise = []
+for (let i = rrefStart; i < lines.length; i += 1) {
+  const ln = lines[i]
+  if (!ln || !/\bR\d{3,4}\b/.test(ln)) continue
+  if (ln.trimStart().startsWith('|')) continue // 表格：来源／依据列是正当用法
+  const lineNo = i + 1
+  if (lineNo >= rvStart && lineNo < rvEnd) continue // 修订记录本体
+  ;(causeRe.test(ln) ? rrefCause : rrefNoise).push({ lineNo, text: ln.trim() })
+}
+
+if (rrefCause.length === 0 && rrefNoise.length === 0) {
+  pass('RV-02', t('正文没有轮次号引用', 'no round numbers cited in prose'))
+} else if (rrefNoise.length === 0) {
+  pass(
+    'RV-02',
+    t(
+      `正文 ${rrefCause.length} 处轮次号都写明了它解释什么`,
+      `all ${rrefCause.length} prose round-number references say what they explain`,
+    ),
+  )
+} else {
+  add(
+    'info',
+    'RV-02',
+    0,
+    t(
+      `正文有 ${rrefNoise.length} 处轮次号只标「哪一轮改的」，没写它解释什么；另有 ${rrefCause.length} 处属于「说明为什么」，应当保留`,
+      `${rrefNoise.length} prose round-number references only mark which round changed it, without saying what they explain; ${rrefCause.length} more do explain why and should stay`,
+    ),
+  )
+  for (const r of rrefNoise.slice(0, 40)) {
+    add('info', 'RV-02a', r.lineNo, r.text.slice(0, 90))
+  }
 }
 
 // ---------------------------------------------------------------- FS 安全论证链
@@ -1628,7 +2043,7 @@ const sectionSpan = (h) => {
 
 const reviewHead = headings.find((h) => h.level >= 2 && h.level <= 3 && /评审预演|短板|评审关注/.test(h.text))
 // 探索纪要没有汇总/面积预算章节，不该被要求写评审预演——那是规格定义该做的事。
-// 类型优先按 audit.specDocs 声明；没配时才退回「有汇总/面积预算章节」的推断（R193）。
+// 类型优先按 audit.specDocs 声明；没配时才退回「有汇总/面积预算章节」的推断。
 const isSpecDoc =
   SPEC_DOCS.length > 0
     ? SPEC_DOCS.some((m) => docName.startsWith(m))
@@ -1837,7 +2252,7 @@ if (!existsSync(ledgerPath)) {
 }
 
 // ---------------------------------------------------------------- CH-02 变更史完整性
-// 触发场景（R177）：一次性补丁脚本把别的文档写回了变更史，139 行 R 行全部丢失，
+// 触发场景：一次性补丁脚本把别的文档写回了变更史，139 行 R 行全部丢失，
 // 而当时没有任何规则会因此报错——结构、表格、计数都还「通过」。
 // 判据：变更史必须有 R 行；最大编号必须等于标题里声明区间的上界；行内编号必须严格递增。
 
@@ -1905,6 +2320,334 @@ if (!existsSync(changelogPath)) {
   }
 }
 
+// ---------------------------------------------------------------- NUM/REF/PAIR：数字出处与指针
+// 这四条补的是「形状对、算术或指向不对」这个缺口——结构机检抓不到，只能靠人临场看。
+// NUM-01：正文出现频率常量却不说它是谁的函数（改主频时漏改的根因）。
+// NUM-02：正文出现「数字 + 时间单位」的换算结果，却没有上游符号（无法复核）。
+// REF-01：写「见 X.md §N」或「X.md 的『Y』」时，N 与 Y 必须在 X 里真实存在。
+// PAIR-01：模块规格的 §五（参数与时序）每个定值都要在 §七（判据）有对应验证。
+{
+  const docDir = dirname(targetPath)
+  let repoRoot = docDir
+  for (let i = 0; i < 4; i += 1) {
+    if (existsSync(join(repoRoot, cfg.docs.ledger))) break
+    repoRoot = dirname(repoRoot)
+  }
+  const cache = new Map()
+  const readCached = (p) => {
+    if (!cache.has(p)) cache.set(p, readFileSync(p, 'utf8'))
+    return cache.get(p)
+  }
+  // 指针落点：先按「同目录 → 仓库根」直拼，再退回全仓按文件名索引。
+  // 早先这里写死了一串目录名（模块规格、安全、信息安全、FPGA……）——那不是通用知识，
+  // 是某个项目的目录习惯；按文件名索引对谁都成立，也能找到嵌了几层的文件。
+  let fileIndex = null
+  const indexOf = () => {
+    if (fileIndex) return fileIndex
+    fileIndex = new Map()
+    const skip = new Set(['node_modules', '.git', '.svn', '_bak', 'dist', 'build', '.cache'])
+    const walk = (dir, depth) => {
+      if (depth > 6) return
+      let entries = []
+      try {
+        entries = readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const e of entries) {
+        const p = join(dir, e.name)
+        if (e.isDirectory()) {
+          if (!skip.has(e.name) && !e.name.startsWith('.')) walk(p, depth + 1)
+        } else if (e.isFile()) {
+          const list = fileIndex.get(e.name)
+          if (list) list.push(p)
+          else fileIndex.set(e.name, [p])
+        }
+      }
+    }
+    walk(repoRoot, 0)
+    return fileIndex
+  }
+  const resolveRef = (name) => {
+    for (const b of [docDir, repoRoot]) {
+      const c = join(b, name)
+      if (existsSync(c)) return c
+    }
+    const hits = indexOf().get(basename(String(name).replace(/\\/g, '/')))
+    if (!hits || !hits.length) return null
+    // 重名时取层数最少、路径最短的那个：越浅越可能是「唯一正本」。
+    return [...hits].sort((a, b) => a.split(/[\\/]/).length - b.split(/[\\/]/).length || a.length - b.length)[0]
+  }
+  // 「是不是模块规格」由 audit.docScopes 决定（默认看 frontmatter type，见 lib/spec-config.mjs），
+  // 脚本里不再出现任何项目目录名。
+  const isModuleSpec = cfg.inScope('moduleSpec', targetPath, docType)
+  const inFence = []
+  {
+    let fenced = false
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/^\s*(```|~~~)/.test(lines[i])) fenced = !fenced
+      inFence[i] = fenced
+    }
+  }
+
+  // ---- NUM-01：主频链上的频率常量必须带出处（只查模块规格：派生常量都住在那儿）
+  // 档位值来自 audit.clockTiers.values——本项目自己定哪几档。没配置就等于没启用：
+  // 晶振、外部总线、器件手册里的频率不是主频的函数，判不了就别猜。
+  const TIER_FREQ = cfg.clockTiers.re
+  const TIER_ALL = cfg.clockTiers.allRe
+  const tableHeaderOf = (idx) => {
+    for (let k = idx; k >= 0; k -= 1) {
+      if (!/^\s*\|/.test(lines[k])) {
+        if (k < idx && /^\s*$/.test(lines[k])) break
+        continue
+      }
+      if (k + 1 < lines.length && /^\s*\|[\s:|-]*-[\s:|-]*\|/.test(lines[k + 1])) return lines[k]
+    }
+    return ''
+  }
+  let num01 = 0
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (inFence[i]) continue
+    if (!isModuleSpec || !TIER_FREQ || !TIER_FREQ.test(line)) continue
+    if (/f_[a-z]/i.test(line)) continue
+    if (/@\s*\d|MHz\s*(档|下|时|计|工况)|主频|基线|档位|R\d{3}/.test(line)) continue
+    if (cfg.trackedIdRe && cfg.trackedIdRe.test(line)) continue
+    if (/频率|主频|档|时钟|MHz|clock|freq/i.test(tableHeaderOf(i))) continue
+    num01 += 1
+    const seen = (line.match(TIER_ALL) || []).slice(0, 4).join('、')
+    add('warn', 'NUM-01', i + 1, t(
+      `出现本设计的档位频率（${seen}）但没说它是谁的函数：写成「f_xxx = …」或标出档位${cfg.clockTiers.labelHint ? `（如「${cfg.clockTiers.labelHint}」）` : ''}，否则下一个改主频的人不会知道这行要不要跟着动`,
+      `a tier frequency of this design (${seen}) without saying whose function it is: write "f_xxx = ..." or name the clock tier, otherwise whoever changes the main clock cannot tell whether this line moves`,
+    ))
+  }
+  if (!TIER_FREQ) {
+    pass('NUM-01', '未配置 audit.clockTiers.values：本项目没有「主频档」概念，本规则不启用')
+  } else if (!num01 && isModuleSpec) {
+    pass('NUM-01', '频率常量都写了出处（`f_*` 符号或档位）')
+  }
+
+  // ---- NUM-02：时间换算结果必须有上游符号（同样只查模块规格）
+  const TIME_RESULT = /[=≈]\s*\d+(?:\.\d+)?\s*(?:ns|µs|us|ms|s)\b/
+  let num02 = 0
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (inFence[i]) continue
+    if (!isModuleSpec || !TIME_RESULT.test(line)) continue
+    if (/MHz|kHz|GHz/.test(line)) continue
+    if (/`\d+`\s*=/.test(line)) continue
+    if (/f_[a-z]|×|÷|\/\s*\d|拍|周期|0x/i.test(line)) continue
+    num02 += 1
+    add('warn', 'NUM-02', i + 1, t(
+      '写出「= 数字 + 时间单位」却没有上游符号或算式：补「f_xxx × 拍数」这类换算，否则这个数无法复核，也没法随主频一起更新',
+      'a time result without its upstream symbol or arithmetic: add the conversion ("f_xxx x counts"), otherwise the number cannot be re-checked nor updated with the clock',
+    ))
+  }
+  if (!num02 && isModuleSpec) pass('NUM-02', '时间换算都带了上游符号或算式')
+
+  // ---- IDREF-01：正文引用的编号必须在那张「编号正本表」里
+  // 规则本身不认识任何具体编号：中断号、引脚号、通道号、错误码、需求号都是同一个机制，
+  // 差别全在 audit.idSets 里（哪张表是正本、引用长什么样）。没配置就等于本项目没有这个概念。
+  const histDocIdref =
+    cfg.docRe(cfg.docs.changelog).test(basename(targetPath)) ||
+    cfg.docRe(cfg.docs.ledger, { versioned: true }).test(basename(targetPath))
+  if (!cfg.idSets.length) {
+    pass('IDREF-01', '未配置 audit.idSets：本项目没有「编号正本表」这个概念，本规则不启用')
+  } else if (histDocIdref && cfg.idSets.every((s) => s.historyDocs)) {
+    pass('IDREF-01', '历史记录文档（变更史／台账等）：旧编号是当时的史实，跳过而非通过')
+  } else {
+    let idref = 0
+    const setIdsOf = (set) => {
+      const ids = new Set()
+      // 沿仓库根找放着正本表的文件：按相对路径通配命中，跳过历史快照与依赖目录
+      const found = []
+      const walkSrc = (dir, depth) => {
+        if (depth > 6) return
+        let entries = []
+        try {
+          entries = readdirSync(dir, { withFileTypes: true })
+        } catch {
+          return
+        }
+        for (const e of entries) {
+          const p = join(dir, e.name)
+          if (e.isDirectory()) {
+            const skipDir = new Set(['node_modules', '.git', '.svn', '_bak', 'dist', 'build', '.cache'])
+            if (!skipDir.has(e.name) && !e.name.startsWith('.')) walkSrc(p, depth + 1)
+            continue
+          }
+          if (!e.isFile() || !/\.md$/i.test(e.name)) continue
+          const rel = relative(repoRoot, p).replace(/\\/g, '/')
+          if (set.globRe.test(rel)) found.push(p)
+        }
+      }
+      walkSrc(repoRoot, 0)
+      for (const p of found) {
+        let start = 0
+        let end = Infinity
+        if (set.heading) {
+          const hd = readCached(p).split('\n')
+          const from = hd.findIndex((l) => /^#{1,6}\s/.test(l) && l.includes(set.heading))
+          if (from < 0) continue
+          start = from
+          for (let k = from + 1; k < hd.length; k += 1) {
+            if (/^#{1,6}\s/.test(hd[k])) {
+              end = k
+              break
+            }
+          }
+        }
+        const body = readCached(p).split('\n')
+        for (let k = start; k < Math.min(end, body.length); k += 1) {
+          if (/^\|\s*[\s:|-]+\|?\s*$/.test(body[k])) continue
+          set.rowRe.lastIndex = 0
+          const m = set.rowRe.exec(body[k])
+          const raw = m?.groups?.id
+          if (!raw) continue
+          const rg = String(raw).match(/^(\d+)\s*[–\-~]\s*(\d+)$/)
+          if (set.expandRanges && rg) {
+            const lo = Number(rg[1])
+            const hi = Number(rg[2])
+            for (let n = lo; n <= hi && n - lo < 4096; n += 1) ids.add(String(n))
+          } else {
+            ids.add(String(raw))
+          }
+        }
+      }
+      return { ids, files: found.length }
+    }
+    const tables = cfg.idSets.map((set) => ({ set, ...setIdsOf(set) }))
+    const reachable = tables.filter((tb) => tb.ids.size > 0)
+    if (!reachable.length) {
+      for (const tb of tables) {
+        add('info', 'IDREF-01', 0, t(
+          `声明了编号正本表「${tb.set.name}」（source.doc "${tb.set.glob}"），但没在任何文档里取到编号：要么 doc 通配写错、要么 rowPattern 抓不到行，本规则对它未生效`,
+          `id-set "${tb.set.name}" is declared (source.doc "${tb.set.glob}") but no ids were extracted: the glob or the rowPattern is off, so the rule does nothing for it`,
+        ))
+      }
+    } else {
+      let refHits = 0
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i]
+        if (inFence[i]) continue
+        for (const tb of reachable) {
+          if (histDocIdref && tb.set.historyDocs) continue
+          if (tb.set.ignore.some((re) => re.test(line))) continue
+          tb.set.refRe.lastIndex = 0
+          for (const m of line.matchAll(tb.set.refRe)) {
+            const id = m.groups?.id
+            if (!id) continue
+            refHits += 1
+            if (tb.ids.has(String(id))) continue
+            idref += 1
+            add('warn', 'IDREF-01', i + 1, t(
+              `引用了编号 ${id}，但它不在编号正本表「${tb.set.name}」里（${tb.ids.size} 个编号，正本在 ${tb.set.glob}）：要么号被改了没跟着改这行，要么这是另一类编号`,
+              `references id ${id}, which is not in id-set "${tb.set.name}" (${tb.ids.size} ids, source ${tb.set.glob}): either the id moved and this line did not, or this is a different kind of number`,
+            ))
+          }
+        }
+      }
+      if (!idref && refHits > 0) pass('IDREF-01', `正文引用的编号都在各自的正本表里（${reachable.map((tb) => `${tb.set.name} ${tb.ids.size}`).join(' / ')}；命中引用 ${refHits} 处）`)
+      if (!refHits && isModuleSpec) {
+        add('info', 'IDREF-01', 0, t(
+          '一个引用都没扫到：refPattern 可能没写对（比如文档里写「号 116」，而 refPattern 只认「116 号」）——这不是通过，是本规则这份文档没起作用',
+          'no reference was matched at all: the refPattern probably does not fit the wording used here (e.g. the doc writes "id 116" while the pattern only takes "116 id") - this is not a pass, the rule did nothing for this document',
+        ))
+      }
+    }
+  }
+
+  // ---- REF-01：跨文件指针必须指向真实存在的节或表
+  // 变更史与决策台账是只追加的历史记录：旧节号是当时的史实，改它等于改历史，跳过并明说。
+  const SEC_REF = /`([A-Za-z0-9_\u4e00-\u9fa5.\-]+\.md)`\s*§\s*([\d．.]+[0-9A-Za-z]*)/g
+  const TITLE_REF = /`([A-Za-z0-9_\u4e00-\u9fa5.\-]+\.md)`\s*的\s*[「『]([^」』]{2,40})[」』]/g
+  const cnNum = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二', '十三', '十四', '十五']
+  const cnNumOf = Object.fromEntries(cnNum.map((c, k) => [c, k]))
+  // 把一份文件里所有标题的节号抽成集合（`## 0. 标题` 与 `## 0.3 标题` 都认，中文序号映射成数字）
+  const headNumsCache = new Map()
+  const headNumsOf = (p) => {
+    if (headNumsCache.has(p)) return headNumsCache.get(p)
+    const set = new Set()
+    for (const l of readCached(p).split('\n')) {
+      const h = l.match(/^#{1,6}\s*(?:([一二三四五六七八九十]+)\s*[、.]\s*|\s*)(\d+(?:\.\d+)*)/)
+      if (!h) continue
+      if (h[1] !== undefined && cnNumOf[h[1]] !== undefined) set.add(String(cnNumOf[h[1]]))
+      set.add(h[2])
+    }
+    headNumsCache.set(p, set)
+    return set
+  }
+  // 只追加的历史记录：旧节号是当时的史实，改它等于改历史。文件名来自 docs.changelog／docs.ledger。
+  const historicalLog =
+    cfg.docRe(cfg.docs.changelog).test(basename(targetPath)) ||
+    cfg.docRe(cfg.docs.ledger, { versioned: true }).test(basename(targetPath))
+  let refMiss = 0
+  let refChecked = 0
+  if (historicalLog) {
+    pass('REF-01', '变更史／决策台账是只追加的历史记录：旧节号按当时史实保留，本规则跳过')
+  }
+  for (let i = 0; historicalLog ? false : i < lines.length; i += 1) {
+    if (inFence[i]) continue
+    const line = lines[i]
+    for (const m of line.matchAll(SEC_REF)) {
+      const p = resolveRef(m[1])
+      if (!p) continue
+      refChecked += 1
+      const body = readCached(p)
+      const num = m[2].replace(/．/g, '.').replace(/\.$/, '')
+      const heads = headNumsOf(p)
+      // 节号命中：本号存在，或存在它的下级标题（`§0` 指 `## 0.` 或 `## 0.3` 都算对）
+      const hitHead = heads.has(num) || [...heads].some((h) => h.startsWith(num + '.'))
+      const cnRe = /^\d+$/.test(num) && cnNum[Number(num)]
+        ? new RegExp('(^|\\n)#{1,3}\\s*' + cnNum[Number(num)] + '、')
+        : null
+      if (hitHead || (cnRe && cnRe.test(body))) continue
+      refMiss += 1
+      add('warn', 'REF-01', i + 1, t(
+        `指针指向 \`${m[1]}\` §${m[2]}，但那份文件里没有这个节号（改节号不清理指针是常见断链）：改成真实节号，或改写成「\`${m[1]}\` 的『某节标题』」`,
+        `points at \`${m[1]}\` §${m[2]} but that file has no such section (renumbering without fixing pointers is the usual break): use the real number or the section title`,
+      ))
+    }
+    for (const m of line.matchAll(TITLE_REF)) {
+      const p = resolveRef(m[1])
+      if (!p) continue
+      refChecked += 1
+      if (readCached(p).includes(m[2])) continue
+      refMiss += 1
+      add('warn', 'REF-01', i + 1, t(
+        `指针指向 \`${m[1]}\` 的「${m[2]}」，但那份文件里找不到这段文字：对象不存在时，读者只能凭记忆补内容`,
+        `points at "${m[2]}" inside \`${m[1]}\` but that text does not exist there: the reader is left reconstructing it from memory`,
+      ))
+    }
+  }
+  if (!refMiss && refChecked) pass('REF-01', `跨文件指针 ${refChecked} 处都指向真实存在的节／表`)
+
+  // ---- PAIR-01：模块规格的定值要有判据
+  if (isModuleSpec) {
+    const critHead = headings.find((h) => /判据/.test(h.text))
+    const paramHead = headings.find((h) => /参数与时序|参数与实现/.test(h.text))
+    if (paramHead && critHead) {
+      const end = (headings.find((h) => h.line > critHead.line && h.level <= critHead.level) || { line: lines.length + 1 }).line
+      const body = lines.slice(critHead.line, end - 1).join('\n')
+      const n = (body.match(/^\s*\d+\.\s+\*\*/gm) || []).length + (body.match(/^\s*\d+\.\s+[^\s]/gm) || []).length
+      const vals = (lines.slice(paramHead.line, (headings.find((h) => h.line > paramHead.line && h.level <= paramHead.level) || { line: lines.length + 1 }).line - 1).join('\n').match(/^\|\s*[^|]+\|/gm) || []).length
+      if (n === 0) {
+        add('error', 'PAIR-01', critHead.line + 1, t(
+          '§参数与时序有定值，但判据一节没有任何条目：定下来的数没人验，等于没定',
+          'the parameter section fixes values but the criteria section has no items: an unverified value is not a decision',
+        ))
+      } else if (n < 5) {
+        add('warn', 'PAIR-01', critHead.line + 1, t(
+          `判据只有 ${n} 条，而参数表有 ${vals} 行：核一遍每个定值在哪条判据里被验证，或写明「由 IP 验收」`,
+          `only ${n} criteria for ${vals} parameter rows: map each fixed value to a criterion, or state that the IP vendor verifies it`,
+        ))
+      } else {
+        pass('PAIR-01', `参数表 ${vals} 行 / 判据 ${n} 条，逐条对应关系已在正文写明`)
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------- 输出
 
 // 按类型跳过的规则：把它们的 finding 一并滤掉。SC-0x 与 PN-01 在规则入口就 return 了，
@@ -1912,6 +2655,44 @@ if (!existsSync(changelogPath)) {
 // 这不是「通过」——输出段会明写跳过清单。
 for (let i = findings.length - 1; i >= 0; i -= 1) {
   if (skippedRules.has(findings[i].rule)) findings.splice(i, 1)
+}
+
+// ---------------------------------------------------------------- 已知豁免（配置 allow[]）
+// 有些告警是对的但不该修：追加式变更史里提到改名前的文件名、减法口径算出来的面积残余。
+// 每份报告都挂着它，人就开始整体忽略告警。
+// 指纹用行内容子串而不是行号——行号会因前面插一行而整体错位，豁免会挂到别的告警上。
+// 与 product-spec-define 的 scanner 用同一套语义；差别是这里只认本文件自己的条目，
+// 别人的条目不该在这份报告里报「没匹配到」。未命中的豁免报 AL-01：豁免失效必须自己说出来。
+const allowEntries = (spec.config.allow ?? [])
+  .map((a) => ({ ...a, hits: 0 }))
+  .filter((a) => a.file === basename(targetPath))
+const allowedFindings = []
+if (allowEntries.length > 0) {
+  for (let i = findings.length - 1; i >= 0; i -= 1) {
+    const f = findings[i]
+    // 有行号就比那一行的原文；没有行号（整份文件的汇总告警）才比告警文本
+    const text = f.line > 0 ? (lines[f.line - 1] ?? '') : f.message
+    const hit = allowEntries.find((a) => a.rule === f.rule && a.contains !== '' && text.includes(a.contains))
+    if (!hit) continue
+    hit.hits += 1
+    allowedFindings.push({ ...f, reason: hit.reason })
+    findings.splice(i, 1)
+  }
+  for (const a of allowEntries) {
+    if (a.hits > 0) continue
+    // 只判「本脚本能报的号」：allow[] 是各扫描器共用的，别的脚本的条目在这里永远匹配不上，
+    // 由那个脚本自己判 AL-01。否则审计某份文件时会替扫描器报一堆假失效。
+    if (!KNOWN_RULES.has(a.rule)) continue
+    add(
+      'warn',
+      'AL-01',
+      0,
+      t(
+        `allow 里这条豁免没匹配到任何告警（规则 ${a.rule}／指纹「${a.contains}」）：告警已消失，或指纹已改，删掉这条`,
+        `this allow entry matched nothing (rule ${a.rule}, fingerprint "${a.contains}"): the finding is gone, or the fingerprint changed — delete the entry`,
+      ),
+    )
+  }
 }
 
 findings.sort((a, b) => {
@@ -1939,6 +2720,7 @@ if (asJson) {
         summary: { ...counts, pass: passes.length },
         passes,
         findings,
+        allow: allowedFindings,
       },
       null,
       2,
@@ -1977,6 +2759,19 @@ if (asJson) {
   for (const f of findings) {
     const where = f.line > 0 ? ` L${f.line}` : ''
     out.push(`${icon[f.level]}[${f.rule}]${where} ${f.message}`)
+  }
+  if (allowedFindings.length > 0) {
+    out.push('')
+    out.push(
+      t(
+        `ℹ️  已知豁免 ${allowedFindings.length} 条（配置 allow[]，逐条带理由）：${allowedFindings
+          .map((f) => `[${f.rule}]${f.line > 0 ? ` L${f.line}` : ''} ${f.reason}`)
+          .join(' ｜ ')} —— 这是「已判定不修」，不是「查过通过」`,
+        `ℹ️  ${allowedFindings.length} allowlisted finding(s) (config allow[], each with a reason): ${allowedFindings
+          .map((f) => `[${f.rule}]${f.line > 0 ? ` L${f.line}` : ''} ${f.reason}`)
+          .join(' | ')} — these are "judged and left alone", not "checked and passed"`,
+      ),
+    )
   }
   if (passes.length > 0) {
     out.push('')

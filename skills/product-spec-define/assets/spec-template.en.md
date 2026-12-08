@@ -36,7 +36,7 @@ tags: [product-planning, spec-definition, <product-code>]
 | --- | --- | --- | --- | --- |
 | <core instance 1 (application core)> | <architecture @ frequency; optional units (vector/accelerator) present or absent; I$/D$ size; what runs on it> | <source> | shared | ✅ |
 | <core instance 2 (application core)> | <as above, one row per core> | <source> | shared | ✅ |
-| <core instance 3 (real-time core)> | <architecture @ frequency; optional units present or absent; ITCM/DTCM; which loop runs at what frequency> | <source> | shared | ✅ |
+| <core instance 3 (real-time core)> | <architecture @ frequency; optional units present or absent; local RAM; which loop runs at what frequency> | <source> | shared | ✅ |
 | <core instance 4 (real-time core)> | <as above, one row per core> | <source> | shared | ✅ |
 | <core instance 5 (safety subsystem)> | <architecture @ frequency; independent clock/power/bus> | <source> | shared | 📐 |
 | Lockstep / redundancy | <which cores, 1oo1D or 1oo2, fixed in OTP or not, how many effective cores remain after synthesis> | <source> | <attribution> | 📐 |
@@ -56,7 +56,7 @@ Area cost: <x–y mm² (a–b% share)> | Cut switch: <item that can be switched 
 
 Area cost: <x–y mm²> | Area attribution note: <which block is the bulk; do not book the total share against the small block>
 
-## 3. Execution chain (motor control / power interface)
+## 3. Execution chain (actuator / power interface)
 
 | Item | Specification | 来源 (Source) | 归属 (Attribution) | 置信度 (Confidence) |
 | --- | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ Area cost: <x–y mm²> | Area attribution note: <which block is the bulk; do no
 | High-resolution PWM | <step in ps> | <source> | <attribution> | <mark> |
 | Comparator / trip | <number of groups / response time> | <source> | <attribution> | <mark> |
 | Encoder interface | <type / number of channels> | <source> | <attribution> | <mark> |
-| FOC acceleration | <channel count / operation type> | <source> | <attribution> | <mark> |
+| Motion-control acceleration | <channel count / operation type> | <source> | <attribution> | <mark> |
 
 Area cost: <x–y mm²> | Cut switch: <item that can be switched off>
 
@@ -85,8 +85,8 @@ Area cost: <x–y mm² (analog is usually the bulk; read the share together with
 | Item | Specification | 来源 (Source) | 归属 (Attribution) | 置信度 (Confidence) |
 | --- | --- | --- | --- | --- |
 | Industrial Ethernet | <protocol / port count / PHY integrated or not> | <source> | <attribution> | <mark> |
-| CAN-FD | <number of channels / bit rate> | <source> | <attribution> | <mark> |
-| Other buses | <I3C / SPI / UART / PMBus / FSI channel count> | <source> | <attribution> | <mark> |
+| CAN | <number of channels / bit rate> | <source> | <attribution> | <mark> |
+| Other buses | <bus types and channel counts> | <source> | <attribution> | <mark> |
 
 Area cost: <x–y mm²> | **Pin cost**: <an integrated PHY is about 20–30 pins per port and must be counted in the pin budget>
 
@@ -96,7 +96,7 @@ Area cost: <x–y mm²> | **Pin cost**: <an integrated PHY is about 20–30 pins
 | --- | --- | --- | --- | --- |
 | Functional safety level | <SIL / PL, covering which signal chains> | <source> | shared | <mark> |
 | Safety mechanisms | <lockstep / ECC / watchdog / BIST> | <source> | shared | <mark> |
-| Security | <HSM / secure boot / key storage> | <source> | <attribution> | <mark> |
+| Security | <security subsystem / secure boot / key storage> | <source> | <attribution> | <mark> |
 
 Area cost: <x–y mm²>
 
@@ -108,10 +108,10 @@ Area cost: <x–y mm²>
 
 | Entity | Attribute | Value | Basis (recomputation rule) |
 | --- | --- | --- | --- |
-| <ITCM> | configured capacity | <128 KB> | power of two, 4 KB–16 MB |
-| <ITCM> | physical partition | <3 groups: 112 + 8 + 8 = 128 KB> | parts add up to the total |
-| <ITCM> | resources | <25 + 2 + 2 = 29 blocks> | Σ⌈group ÷ 4608 B⌉ |
-| <DTCM> | link usage | <256 KB, used in full> | = capacity (a reserved margin needs its size and reason) |
+| <region A> | configured capacity | <128 KB> | power of two, 4 KB–16 MB |
+| <region A> | physical partition | <3 groups: a + b + c = total> | parts add up to the total |
+| <region A> | resources | <n₁ + n₂ + n₃ blocks> | Σ⌈group ÷ block size⌉ |
+| <region B> | link usage | <equal to capacity> | = capacity (a reserved margin needs its size and reason) |
 
 ### 7.1 Area budget
 
